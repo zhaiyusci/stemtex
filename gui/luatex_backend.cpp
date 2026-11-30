@@ -381,8 +381,12 @@ QMap<QString, QString> bundledTreeEnvironment(const LuaBackendConfig &config, co
   values.insert("TEXMFSYSVAR", pathIn(config.texmfRoot, "texmf-var"));
   values.insert("TEXMFSYSCONFIG", pathIn(config.texmfRoot, "texmf-config"));
   values.insert("TEXMFCACHE", cacheVar);
-  values.insert("TEXMF", "{$TEXMFCONFIG,$TEXMFVAR,$TEXMFSYSCONFIG,$TEXMFSYSVAR,$TEXMFDIST}");
-  values.insert("TEXMFDBS", "{$TEXMFVAR,$TEXMFSYSVAR,$TEXMFDIST}");
+  const QString shared = pathIn(config.runtimeRoot, "texmf-shared");
+  const bool hasSharedFonts = QDir(pathIn(shared, "fonts")).exists();
+  const QString sharedEntry = hasSharedFonts ? ",$TEXMFSHARED}" : "}";
+  if (hasSharedFonts) values.insert("TEXMFSHARED", shared);
+  values.insert("TEXMF", "{$TEXMFCONFIG,$TEXMFVAR,$TEXMFSYSCONFIG,$TEXMFSYSVAR,$TEXMFDIST" + sharedEntry);
+  values.insert("TEXMFDBS", "{$TEXMFVAR,$TEXMFSYSVAR,$TEXMFDIST" + sharedEntry);
   return values;
 }
 
@@ -400,12 +404,16 @@ struct HotConverters {
     if (!QDir().mkpath(conf + "/conf.d") || !QDir().mkpath(fontCache))
       fail("Cannot create the resident converter font cache.");
     const QString systemRoot = qEnvironmentVariable("SystemRoot", "C:/Windows");
+    const QString shared = overrides.value("TEXMFSHARED");
+    const QString sharedFontDir = shared.isEmpty() ? QString() :
+        QString("<dir>%1</dir>").arg(pathIn(shared, "fonts/opentype").toHtmlEscaped());
     const QString xml = QString("<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n"
-        "<fontconfig><dir>%1</dir><dir>%2</dir><dir>%3</dir><cachedir>%4</cachedir>"
+        "<fontconfig><dir>%1</dir><dir>%2</dir><dir>%3</dir>%4<cachedir>%5</cachedir>"
         "<include ignore_missing=\"yes\">conf.d</include><config><rescan><int>30</int></rescan></config></fontconfig>\n")
         .arg(pathIn(systemRoot, "Fonts").toHtmlEscaped(),
              pathIn(config.texmfRoot, "texmf-dist/fonts/opentype").toHtmlEscaped(),
-             pathIn(config.texmfRoot, "texmf-dist/fonts/truetype").toHtmlEscaped(), fontCache.toHtmlEscaped());
+             pathIn(config.texmfRoot, "texmf-dist/fonts/truetype").toHtmlEscaped(), sharedFontDir,
+             fontCache.toHtmlEscaped());
     writeFile(pathIn(conf, "fonts.conf"), xml.toUtf8());
     writeFile(pathIn(conf, "conf.d/51-local.conf"), "<?xml version=\"1.0\"?><fontconfig></fontconfig>\n");
     const QString bin = pathIn(config.runtimeRoot, "bin/windows");

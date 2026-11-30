@@ -16,7 +16,7 @@ StemTeX/
   gui/
     stemtex-renderer-gui.exe
     stemtex-profile-creator.exe
-    Qt runtime, JPEG plugin and app-local MSVC runtime files
+    Qt runtime and app-local MSVC runtime files
     profiles/
       <name>/
         preamble.tex
@@ -50,6 +50,7 @@ StemTeX/
       stemtex-renderer.lib
       stemtex-profile.lib
     texmf-dist/
+    texmf-shared/fonts/
     texmf-var/
     VERSION
     run-xelatexdaemon.bat
@@ -62,7 +63,10 @@ The bundled data option installs XeTeX's tree under `runtime/texmf-dist`
 when XeTeX is selected and LuaTeX's tree under `runtime/luatex` when LuaTeX
 is selected. The LuaTeX tree is included in the LuaTeX and dual-engine presets.
 It supplies the files used to build the LuaLaTeX format, the Lua font loader,
-and the macro packages and fonts for the default Latin Modern profile.
+and the macro packages for the default Latin Modern profile.
+The two engines use one copy of the shared fonts in `runtime/texmf-shared/fonts`.
+Either engine's bundled data option includes these fonts. Each engine retains
+its own settings and its engine-specific fonts.
 When both engines are installed the GUI starts with XeTeX, and the
 engine selector lets you switch to LuaTeX.
 

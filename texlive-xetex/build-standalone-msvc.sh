@@ -349,7 +349,7 @@ printf '%s\n' "${dvipdfmx_sources[@]}" |
   xargs -n1 -P "$jobs" bash -c 'compile_dvipdfmx_one "$0"'
 
 dvipdfmx_objs="$(msys_to_win_list $(find "$out/obj/dvipdfm-x" -name '*.obj' | sort))"
-dvipdfmx_libs="$(msys_to_win_list "$prebuilt/lib/libpng16_static.lib" "$prebuilt/lib/pplib.lib" "$prebuilt/lib/kpathsea.lib" "$prebuilt/lib/zs.lib")"
+dvipdfmx_libs="$(msys_to_win_list "$prebuilt/lib/libpng16_static.lib" "$prebuilt/lib/kpathsea.lib" "$prebuilt/lib/zs.lib")"
 
 printf '%s\n' "/nologo /DLL /OUT:dvipdfmxdaemon.dll /IMPLIB:dvipdfmxdaemon.lib $dvipdfmx_objs ${kpse_objects_win[*]} $dvipdfmx_libs ws2_32.lib user32.lib advapi32.lib shell32.lib" >"$out/link-dvipdfmxdaemon.rsp"
 run_vc "$out" "link @link-dvipdfmxdaemon.rsp"

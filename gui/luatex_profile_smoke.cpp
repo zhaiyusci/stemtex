@@ -11,8 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
-#include <QPdfDocument>
-#include <QPdfSelection>
+#include "pdf_smoke.h"
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSvgRenderer>
@@ -124,19 +123,9 @@ QJsonObject inspectOutput(const stemtex::LuaRenderResult &result, const ProfileC
     QPainter painter(&raster);
     document.render(&painter);
   } else {
-    QPdfDocument document;
-    require(document.load(result.outputPath) == QPdfDocument::Error::None && document.pageCount() == 1,
-            "Expected one valid PDF page: " + result.outputPath);
-    points = document.pagePointSize(0);
-    const auto page = document.render(0, rasterSize(points));
-    require(!page.isNull(), "Cannot rasterize " + result.outputPath);
-    raster = QImage(page.size(), QImage::Format_ARGB32_Premultiplied);
-    raster.fill(Qt::white);
-    {
-      QPainter painter(&raster);
-      painter.drawImage(0, 0, page);
-    }
-    text = document.getAllText(0).text();
+    points = stemtex::smoke::singlePdfPageSize(result.outputPath);
+    raster = stemtex::smoke::rasterizePdfPage(result.outputPath, rasterSize(points));
+    text = stemtex::smoke::pdfPageText(result.outputPath);
     require(text.contains(test.marker), "PDF lost the current profile marker: " + text.left(1000));
     require(text.contains("USERPREAMBLE"), "Generated profile did not execute its user preamble: " + text.left(1000));
     if (test.generatedWarmup)
@@ -275,6 +264,7 @@ int main(int argc, char **argv) {
     out << "Usage: stemtex-luatex-profile-smoke REPO_ROOT RUNTIME_ROOT TEXLIVE_ROOT ENGINE_EXE STATE_ROOT [CASE_NAME]\n";
     return 2;
   }
+  (void)stemtex::smoke::pdfToolEnvironment();
   stemtex::LuaBackendConfig config;
   config.repoRoot = QDir(args[1]).absolutePath();
   config.runtimeRoot = QDir(args[2]).absolutePath();

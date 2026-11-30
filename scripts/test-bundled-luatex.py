@@ -32,6 +32,7 @@ def recorded_inputs(recorder):
 
 def verify(root, work):
     tree = root / "runtime" / "luatex"
+    shared_fonts = root / "runtime" / "texmf-shared" / "fonts"
     state = work / "state"
     if state.exists():
         raise RuntimeError(f"Cold start needs a fresh state directory: {state}")
@@ -72,7 +73,8 @@ def verify(root, work):
                 # luaotfload also opens Windows fonts while indexing the machine's font names.
                 if path.is_relative_to(windows / "Fonts") and path.suffix.lower() in {".ttf", ".ttc", ".otf", ".otc"}:
                     continue
-                if not (path.is_relative_to(tree) or path.is_relative_to(work) or path.is_relative_to(gui / "profiles")):
+                if not (path.is_relative_to(tree) or path.is_relative_to(shared_fonts)
+                        or path.is_relative_to(work) or path.is_relative_to(gui / "profiles")):
                     raise RuntimeError(f"Input outside the bundled tree and test state: {path}")
             inputs.update(files)
     if not any(path.name == "latex.ltx" for path in inputs):
@@ -84,16 +86,18 @@ def verify(root, work):
         with gzip.open(index, "rb") as stream:
             fonts.update(Path(p).resolve() for p in re.findall(r'\["fullpath"\]\s*=\s*"([^"]+)"', decode_tex_log(stream.read())))
     for font in fonts:
-        if any(part.lower() == "texmf-dist" for part in font.parts) and not font.is_relative_to(tree):
+        if (any(part.lower() in {"texmf-dist", "texmf-shared"} for part in font.parts)
+                and not (font.is_relative_to(tree) or font.is_relative_to(shared_fonts))):
             raise RuntimeError(f"External TeX font in the new font index: {font}")
+    expected = shared_fonts if shared_fonts.is_dir() else tree
     for name in ("lmroman10-regular.otf", "latinmodern-math.otf"):
-        if not any(p.name.lower() == name and p.is_relative_to(tree) for p in fonts & inputs):
+        if not any(p.name.lower() == name and p.is_relative_to(expected) for p in fonts & inputs):
             raise RuntimeError(f"Bundled font missing from the new index or input record: {name}")
     if not any(p.read_bytes().startswith(b"%PDF-") for p in state.rglob("*.pdf")):
         raise RuntimeError("No PDF from the installed worker")
     if not any(ET.parse(p).find(".//{http://www.w3.org/2000/svg}path") is not None for p in state.rglob("*.svg")):
         raise RuntimeError("No SVG glyph paths from the installed worker")
-    print(f"PASS: cold LuaLaTeX format, PDF/SVG previews, Profile Creator, {len(inputs)} recorded inputs.")
+    print(f"PASS: cold LuaLaTeX format, PDF/SVG output, Profile Creator, {len(inputs)} recorded inputs.")
 
 
 def main():

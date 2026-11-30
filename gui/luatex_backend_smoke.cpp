@@ -1,5 +1,6 @@
 #include "luatex_backend.h"
 #include "../cpp-daemon/stemtex_renderer.h"
+#include "pdf_smoke.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -11,8 +12,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
-#include <QPdfDocument>
-#include <QPdfSelection>
 #include <QProcessEnvironment>
 #include <QMap>
 #include <QSvgRenderer>
@@ -65,18 +64,15 @@ QSize rasterSize(const QSizeF &points) {
 }
 
 QJsonObject inspectPdf(const QString &path, const QString &marker, const QString &previousMarker = {}) {
-  QPdfDocument pdf;
-  require(pdf.load(path) == QPdfDocument::Error::None, QStringLiteral("Qt could not load PDF: ") + path);
-  require(pdf.pageCount() == 1, QStringLiteral("Expected exactly one selected PDF page: ") + path);
-  const QString text = pdf.getAllText(0).text();
+  const QSizeF points = stemtex::smoke::singlePdfPageSize(path);
+  const QString text = stemtex::smoke::pdfPageText(path);
   require(text.contains(marker), QStringLiteral("Selected PDF page is missing marker %1; text: %2")
                                     .arg(marker, text.left(2000)));
   require(previousMarker.isEmpty() || !text.contains(previousMarker),
           QStringLiteral("Selected PDF contains a previous request's content: ") + previousMarker);
-  const QSizeF points = pdf.pagePointSize(0);
-  const QImage raster = pdf.render(0, rasterSize(points));
-  require(!raster.isNull() && hasInk(raster), QStringLiteral("Qt rendered a blank PDF page: ") + path);
-  return {{"pages", pdf.pageCount()}, {"widthPt", points.width()}, {"heightPt", points.height()},
+  const QImage raster = stemtex::smoke::rasterizePdfPage(path, rasterSize(points));
+  require(hasInk(raster), QStringLiteral("Rendered PDF page is blank: ") + path);
+  return {{"pages", 1}, {"widthPt", points.width()}, {"heightPt", points.height()},
           {"text", text.left(4096)}, {"visibleInk", true}};
 }
 
@@ -250,6 +246,7 @@ int main(int argc, char **argv) {
     out << "Usage: stemtex-luatex-smoke REPO_ROOT TEXLIVE_ROOT ENGINE_EXE PROFILE_ROOT STATE_ROOT [RUNTIME_ROOT]\n";
     return 2;
   }
+  (void)stemtex::smoke::pdfToolEnvironment();
 
   stemtex::LuaBackendConfig config;
   config.repoRoot = QDir(args.at(1)).absolutePath();
@@ -391,13 +388,9 @@ int main(int argc, char **argv) {
       if (svg) {
         inspection = inspectSvg(blank.outputPath, true);
       } else {
-        QPdfDocument pdf;
-        require(pdf.load(blank.outputPath) == QPdfDocument::Error::None && pdf.pageCount() == 1,
-                QStringLiteral("Empty input did not produce one valid PDF page"));
-        const auto raster = pdf.render(0, rasterSize(pdf.pagePointSize(0)));
-        require(!raster.isNull(), QStringLiteral("Empty PDF page could not be rasterized"));
-        inspection = {{"pages", pdf.pageCount()}, {"visibleInk", hasInk(raster)},
-                      {"widthPt", pdf.pagePointSize(0).width()}};
+        const auto points = stemtex::smoke::singlePdfPageSize(blank.outputPath);
+        const auto raster = stemtex::smoke::rasterizePdfPage(blank.outputPath, rasterSize(points));
+        inspection = {{"pages", 1}, {"visibleInk", hasInk(raster)}, {"widthPt", points.width()}};
       }
       const double actualWidth = inspection.value(svg ? "viewBoxWidth" : "widthPt").toDouble();
       require(std::abs(actualWidth - 302.0 * 72.0 / 72.27) < 0.3,

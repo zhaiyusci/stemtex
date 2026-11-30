@@ -1,8 +1,7 @@
-function(stemtex_install_texmf dist engine)
+function(stemtex_install_shared_fonts)
   set(src "${STEMTEX_TEXLIVE_ROOT}/texmf-dist")
-  set(STEMTEX_TEXMF_FILES
-    dvipdfmx/dvipdfmx.cfg
-    fonts/map/fontname/texfonts.map
+  set(shared "runtime/texmf-shared")
+  set(font_files
     fonts/opentype/public/lm/lmmono10-italic.otf
     fonts/opentype/public/lm/lmmono10-regular.otf
     fonts/opentype/public/lm/lmroman10-bold.otf
@@ -14,6 +13,27 @@ function(stemtex_install_texmf dist engine)
     fonts/opentype/public/lm/lmsans10-oblique.otf
     fonts/opentype/public/lm/lmsans10-regular.otf
     fonts/opentype/public/lm-math/latinmodern-math.otf
+  )
+  foreach(rel IN LISTS font_files)
+    get_filename_component(parent "${rel}" DIRECTORY)
+    install(FILES "${src}/${rel}" DESTINATION "${shared}/${parent}" ${ARGN})
+  endforeach()
+  foreach(rel IN ITEMS fonts/tfm/public/cm fonts/tfm/public/amsfonts/cmextra
+                       fonts/type1/public/amsfonts/cmextra fonts/tfm/public/latex-fonts)
+    get_filename_component(parent "${rel}" DIRECTORY)
+    install(DIRECTORY "${src}/${rel}" DESTINATION "${shared}/${parent}" ${ARGN})
+  endforeach()
+  # The embedded classic math families use Type 1 outlines at varying sizes.
+  install(DIRECTORY "${src}/fonts/type1/public/amsfonts/cm/"
+    DESTINATION "${shared}/fonts/type1/public/amsfonts/cm" ${ARGN}
+    FILES_MATCHING PATTERN "*.pfb")
+endfunction()
+
+function(stemtex_install_texmf dist engine)
+  set(src "${STEMTEX_TEXLIVE_ROOT}/texmf-dist")
+  set(STEMTEX_TEXMF_FILES
+    dvipdfmx/dvipdfmx.cfg
+    fonts/map/fontname/texfonts.map
     tex/generic/babel/hyphen.cfg
     tex/generic/hyphen/dumyhyph.tex
     tex/generic/hyphen/hyphen.tex
@@ -22,10 +42,6 @@ function(stemtex_install_texmf dist engine)
     web2c/texmf.cnf
   )
   set(STEMTEX_TEXMF_DIRS
-    fonts/tfm/public/cm
-    fonts/tfm/public/amsfonts/cmextra
-    fonts/type1/public/amsfonts/cmextra
-    fonts/tfm/public/latex-fonts
     tex/latex/amsmath
     tex/latex/base
     tex/latex/tex-ini-files
@@ -76,8 +92,4 @@ function(stemtex_install_texmf dist engine)
     install(DIRECTORY "${src}/${rel}" DESTINATION "${dist}/${parent}" ${ARGN})
   endforeach()
 
-  # The embedded classic math families use Type 1 outlines at varying sizes.
-  install(DIRECTORY "${src}/fonts/type1/public/amsfonts/cm/"
-    DESTINATION "${dist}/fonts/type1/public/amsfonts/cm" ${ARGN}
-    FILES_MATCHING PATTERN "*.pfb")
 endfunction()

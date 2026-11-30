@@ -15,6 +15,8 @@ echo ^<fontconfig^>
 echo   ^<dir^>C:/Windows/fonts^</dir^>
 echo   ^<dir^>%TLROOT:\=/%/texmf-dist/fonts/opentype^</dir^>
 echo   ^<dir^>%TLROOT:\=/%/texmf-dist/fonts/truetype^</dir^>
+echo   ^<dir^>%TLROOT:\=/%/texmf-shared/fonts/opentype^</dir^>
+echo   ^<dir^>%TLROOT:\=/%/texmf-shared/fonts/truetype^</dir^>
 echo   ^<cachedir^>%TLROOT:\=/%/texmf-var/fonts/cache^</cachedir^>
 echo   ^<include ignore_missing="yes"^>conf.d^</include^>
 echo   ^<config^>^<rescan^>^<int^>30^</int^>^</rescan^>^</config^>

@@ -32,7 +32,6 @@ foreach ($path in ($KpseOverrides + @(
     (Join-Path $Prebuilt "lib\freetype.lib"),
     (Join-Path $Prebuilt "lib\libpng16_static.lib"),
     (Join-Path $Prebuilt "lib\zs.lib"),
-    (Join-Path $Prebuilt "lib\expat.lib"),
     (Join-Path $Root "src\windows_mingw_wrapper\calldll.c"),
     $Utf8Manifest,
     (Join-Path $DvisvgmRoot "msvc\dvisvgmdaemon.cpp")
@@ -66,6 +65,8 @@ $Exclude = @(
   "PSPattern.cpp",
   "PSPreviewHandler.cpp",
   "PsSpecialHandler.cpp",
+  "PathClipper.cpp",
+  "psdefs.cpp",
   "ShadingPatch.cpp",
   "TensorProductPatch.cpp",
   "TriangularPatch.cpp",
@@ -87,7 +88,6 @@ $CppSources += Get-ChildItem (Join-Path $DvisvgmSrc "fonts") -Filter *.cpp |
 $CppSources += Get-ChildItem (Join-Path $DvisvgmSrc "optimizer") -Filter *.cpp |
   Sort-Object Name |
   ForEach-Object FullName
-$CppSources += Join-Path $DvisvgmRoot "libs\clipper\clipper.cpp"
 $CppSources += Join-Path $DvisvgmRoot "msvc\font_writer_stub.cpp"
 $CppSources += Join-Path $DvisvgmRoot "msvc\dvisvgmdaemon.cpp"
 
@@ -106,7 +106,6 @@ $IncludeDirs = @(
   (Join-Path $DvisvgmSrc "fonts"),
   (Join-Path $DvisvgmSrc "optimizer"),
   (Join-Path $DvisvgmRoot "libs\boost"),
-  (Join-Path $DvisvgmRoot "libs\clipper"),
   (Join-Path $DvisvgmRoot "libs\variant\include"),
   (Join-Path $DvisvgmRoot "libs\potrace"),
   (Join-Path $DvisvgmRoot "libs\md5"),
@@ -135,7 +134,6 @@ $CompileLines = @(
   "/D_WIN32=1",
   "/DHAVE_CONFIG_H=1",
   "/DNO_KPSE_DLL=1",
-  "/DXML_STATIC=1",
   "/DTEXLIVEWIN32=1",
   "/DNOMINMAX",
   "/D_CRT_SECURE_NO_WARNINGS",
@@ -177,7 +175,7 @@ $LinkLines = @(
 foreach ($obj in $Objects) {
   $LinkLines += Quote-Arg $obj
 }
-foreach ($lib in @("kpathsea.lib", "freetype.lib", "libpng16_static.lib", "zs.lib", "expat.lib")) {
+foreach ($lib in @("kpathsea.lib", "freetype.lib", "libpng16_static.lib", "zs.lib")) {
   $LinkLines += Quote-Arg (Join-Path $Prebuilt ("lib\" + $lib))
 }
 $LinkLines += @("ws2_32.lib", "user32.lib", "advapi32.lib", "shell32.lib", "gdi32.lib", "ole32.lib", "uuid.lib", "shlwapi.lib")

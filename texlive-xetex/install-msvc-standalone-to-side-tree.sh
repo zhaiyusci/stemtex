@@ -27,6 +27,11 @@ if [[ -d "$staged_texmf_dist" ]]; then
   rm -rf "$tree/texmf-dist"
   mkdir -p "$tree"
   cp -a "$staged_texmf_dist" "$tree/"
+  staged_runtime="$(dirname "$staged_texmf_dist")"
+  if [[ -d "$staged_runtime/texmf-shared/fonts" ]]; then
+    cp -a "$staged_runtime/texmf-shared" "$tree/"
+    cp -p "$staged_runtime/VERSION" "$tree/"
+  fi
 elif [[ ! -d "$tree/texmf-dist" ]]; then
   die "missing staged texmf-dist: $staged_texmf_dist (run scripts/stage-stemtex.sh first)"
 fi

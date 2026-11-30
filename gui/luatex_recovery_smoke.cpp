@@ -12,8 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
-#include <QPdfDocument>
-#include <QPdfSelection>
+#include "pdf_smoke.h"
 #include <QSaveFile>
 #include <QSet>
 #include <QSvgRenderer>
@@ -323,21 +322,14 @@ QJsonObject inspectOutput(const stemtex::LuaRenderResult &result, const QString 
     QPainter painter(&image);
     document.render(&painter);
   } else {
-    QPdfDocument document;
-    require(document.load(result.outputPath) == QPdfDocument::Error::None && document.pageCount() == 1,
-            "Expected one valid PDF page");
-    points = document.pagePointSize(0);
+    points = stemtex::smoke::singlePdfPageSize(result.outputPath);
     require(points.isValid() && points.width() < 10000 && points.height() < 10000, "Invalid PDF dimensions");
-    text = document.getAllText(0).text();
+    text = stemtex::smoke::pdfPageText(result.outputPath);
     require(text.contains(marker), "PDF lost current unique marker: " + text.left(500));
     require(text.contains("STATEZERO"), "PDF lost clean-state marker");
     if (cjk) require(text.contains(QString::fromUtf8("中文恢复测试")), "PDF lost Chinese recovery text");
-    const auto page = document.render(0, QSize(qCeil(points.width() * 2), qCeil(points.height() * 2)));
-    require(!page.isNull(), "Cannot rasterize PDF");
-    image = QImage(page.size(), QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::white);
-    QPainter painter(&image);
-    painter.drawImage(0, 0, page);
+    image = stemtex::smoke::rasterizePdfPage(result.outputPath,
+                                           QSize(qCeil(points.width() * 2), qCeil(points.height() * 2)));
   }
   require(!image.isNull(), "Empty output raster");
   require(std::abs(points.width() - (width + 2) * 72.0 / 72.27) < 0.3, "Output lost requested page width");
@@ -488,6 +480,7 @@ int main(int argc, char **argv) {
            "[PROFILE[/CASE]|pollution|nested|conditional|default-timeout]\n";
     return 2;
   }
+  (void)stemtex::smoke::pdfToolEnvironment();
   const QString filter = args.size() == 7 ? args[6] : QString();
   const bool defaultTimeout = filter == "default-timeout";
   const bool conditionalOnly = filter == "conditional" || filter.endsWith("/conditional");

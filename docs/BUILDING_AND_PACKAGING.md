@@ -8,7 +8,7 @@ generated-C XeTeX daemon or its static third-party dependencies.
 
 - Visual Studio 2022 with the x64 C++ toolchain;
 - CMake 3.25 or newer for the checked-in presets;
-- Qt 6.11 or newer with `Core`, `Gui`, `Widgets`, `Pdf`, `Svg`, and
+- Qt 6.11 or newer with `Core`, `Gui`, `Widgets`, `Svg`, and
   `LinguistTools`, including `qtbase_zh_CN.qm` for the Profile Creator;
 - Python 3 for the checkpoint state audit;
 - Inno Setup 6 when building the installer.
@@ -22,7 +22,7 @@ Install the matching Visual C++ redistributable component in Visual Studio or
 set `STEMTEX_MSVC_CRT_DIR` to its x64 CRT DLL directory when configuring. The
 installer uses these app-local files. An SDK host should deploy the DLLs from
 `runtime/bin/sdk` beside its executable or load them through its SDK DLL search
-directory. GUI deployment includes the Qt JPEG image format plugin.
+directory.
 
 CMake install also consumes these prebuilt inputs by default:
 
@@ -116,7 +116,8 @@ The optional backend smoke target checks actual PDF/SVG output, continued
 same-process rendering, recovery after malformed input, cancellation, and
 XeTeX/LuaHBTeX transitions in one host process, including environment restoration.
 An optional sixth path argument selects a runtime other than `staging/runtime`.
-Run it with the Qt `bin` directory on `PATH`:
+Run it with the Qt `bin` directory and Poppler's `pdfinfo`, `pdftotext`, and
+`pdftoppm` on `PATH`. These tools validate generated PDFs during smoke tests.
 
 ```powershell
 $repo = (Get-Location).Path

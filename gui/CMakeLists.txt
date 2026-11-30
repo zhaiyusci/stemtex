@@ -5,7 +5,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Pdf Svg LinguistTools)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg LinguistTools)
 
 # The Lua GUI backend uses patched LuaHBTeX, its bundled profile data and the
 # same resident converter DLLs as XeTeX.
@@ -16,7 +16,7 @@ target_include_directories(stemtex-luatex-gui-backend PUBLIC "${CMAKE_CURRENT_SO
 
 add_executable(stemtex-luatex-gui-smoke EXCLUDE_FROM_ALL luatex_backend_smoke.cpp)
 target_link_libraries(stemtex-luatex-gui-smoke PRIVATE
-  stemtex-luatex-gui-backend Qt6::Gui Qt6::Pdf Qt6::Svg)
+  stemtex-luatex-gui-backend Qt6::Gui Qt6::Svg)
 set_target_properties(stemtex-luatex-gui-smoke PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 if(MSVC)
@@ -43,7 +43,7 @@ add_dependencies(stemtex-luatex-gui-smoke stemtex-luatex-gui-smoke-copy-renderer
 add_executable(stemtex-luatex-profile-smoke EXCLUDE_FROM_ALL luatex_profile_smoke.cpp)
 target_compile_features(stemtex-luatex-profile-smoke PRIVATE cxx_std_17)
 target_link_libraries(stemtex-luatex-profile-smoke PRIVATE
-  stemtex-luatex-gui-backend stemtex-profile Qt6::Gui Qt6::Pdf Qt6::Svg)
+  stemtex-luatex-gui-backend stemtex-profile Qt6::Gui Qt6::Svg)
 target_include_directories(stemtex-luatex-profile-smoke PRIVATE ../profile-creator)
 set_target_properties(stemtex-luatex-profile-smoke PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -64,7 +64,7 @@ add_dependencies(stemtex-luatex-profile-smoke stemtex-luatex-profile-smoke-copy-
 add_executable(stemtex-luatex-recovery-smoke EXCLUDE_FROM_ALL luatex_recovery_smoke.cpp)
 target_compile_features(stemtex-luatex-recovery-smoke PRIVATE cxx_std_17)
 target_link_libraries(stemtex-luatex-recovery-smoke PRIVATE
-  stemtex-luatex-gui-backend stemtex-profile Qt6::Gui Qt6::Pdf Qt6::Svg)
+  stemtex-luatex-gui-backend stemtex-profile Qt6::Gui Qt6::Svg)
 target_include_directories(stemtex-luatex-recovery-smoke PRIVATE ../profile-creator)
 set_target_properties(stemtex-luatex-recovery-smoke PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -80,7 +80,7 @@ add_executable(stemtex-renderer-gui WIN32
   stemtex-renderer-gui.rc
 )
 target_compile_features(stemtex-renderer-gui PRIVATE cxx_std_17)
-target_link_libraries(stemtex-renderer-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Pdf Qt6::Svg stemtex-renderer stemtex-luatex-gui-backend)
+target_link_libraries(stemtex-renderer-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg stemtex-renderer stemtex-luatex-gui-backend)
 target_include_directories(stemtex-renderer-gui PRIVATE ../cpp-daemon)
 if(MSVC)
   target_compile_options(stemtex-renderer-gui PRIVATE /utf-8)
@@ -182,9 +182,6 @@ add_custom_target(stemtex-profile-creator-i18n-smoke
 add_dependencies(stemtex-profile-creator stemtex-renderer-gui stemtex-profile)
 
 if(TARGET Qt6::windeployqt)
-  if(NOT TARGET Qt6::QJpegPlugin)
-    message(FATAL_ERROR "Qt's JPEG image format plugin is required to deploy the GUI")
-  endif()
   add_custom_command(TARGET stemtex-renderer-gui POST_BUILD
     COMMAND $<TARGET_FILE:Qt6::windeployqt>
             --no-translations
@@ -198,6 +195,10 @@ if(TARGET Qt6::windeployqt)
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/dxcompiler.dll
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/dxil.dll
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/vc_redist.x64.exe
+            $<TARGET_FILE_DIR:stemtex-renderer-gui>/Qt6Pdf.dll
+            $<TARGET_FILE_DIR:stemtex-renderer-gui>/Qt6Pdfd.dll
+            $<TARGET_FILE_DIR:stemtex-renderer-gui>/Qt6Network.dll
+            $<TARGET_FILE_DIR:stemtex-renderer-gui>/Qt6Networkd.dll
     COMMAND ${CMAKE_COMMAND} -E rm -rf
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/generic
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/iconengines
@@ -205,11 +206,6 @@ if(TARGET Qt6::windeployqt)
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/networkinformation
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/styles
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/tls
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-            $<TARGET_FILE_DIR:stemtex-renderer-gui>/imageformats
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:Qt6::QJpegPlugin>
-            $<TARGET_FILE_DIR:stemtex-renderer-gui>/imageformats
     COMMENT "Deploying Qt runtime for stemtex-renderer-gui"
     VERBATIM
   )

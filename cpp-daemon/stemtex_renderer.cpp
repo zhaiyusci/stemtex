@@ -179,6 +179,7 @@ std::vector<wchar_t> build_environment_block(const std::map<std::wstring, std::w
       L"XE_FC_CACHEDIR",
       L"FC_CACHEDIR",
       L"TEXMFDIST",
+      L"TEXMFSHARED",
       L"TEXMFSYSVAR",
       L"TEXMFSYSCONFIG",
       L"TEXMFVAR",
@@ -944,6 +945,13 @@ std::string xml_path(const fs::path &path) {
   return text;
 }
 
+fs::path bundled_shared_opentype(const RendererConfig &cfg) {
+  std::error_code ec;
+  if (!fs::equivalent(cfg.texmf_root, cfg.runtime_root, ec) || ec) return {};
+  const fs::path path = cfg.runtime_root / "texmf-shared" / "fonts" / "opentype";
+  return fs::is_directory(path, ec) && !ec ? path : fs::path();
+}
+
 void write_fontconfig_config(const RendererConfig &cfg) {
   fs::path conf_dir = cfg.fontconfig_conf_root;
   fs::path cache_dir = cfg.fontconfig_cache_root;
@@ -956,8 +964,11 @@ void write_fontconfig_config(const RendererConfig &cfg) {
         << "<fontconfig>\n"
         << "  <dir>C:/Windows/fonts</dir>\n"
         << "  <dir>" << xml_path(cfg.texmf_root / "texmf-dist" / "fonts" / "opentype") << "</dir>\n"
-        << "  <dir>" << xml_path(cfg.texmf_root / "texmf-dist" / "fonts" / "truetype") << "</dir>\n"
-        << "  <cachedir>" << xml_path(cache_dir) << "</cachedir>\n"
+        << "  <dir>" << xml_path(cfg.texmf_root / "texmf-dist" / "fonts" / "truetype") << "</dir>\n";
+  const fs::path shared = bundled_shared_opentype(cfg);
+  if (!shared.empty())
+    fonts << "  <dir>" << xml_path(shared) << "</dir>\n";
+  fonts << "  <cachedir>" << xml_path(cache_dir) << "</cachedir>\n"
         << "  <include ignore_missing=\"yes\">conf.d</include>\n"
         << "  <config><rescan><int>30</int></rescan></config>\n"
         << "</fontconfig>\n";
@@ -1539,6 +1550,7 @@ std::string format_cache_key(const RendererConfig &cfg) {
   };
   add(path_utf8(path_for_identity(cfg.texmf_root)));
   add(path_utf8(path_for_identity(cfg.runtime_root)));
+  if (!bundled_shared_opentype(cfg).empty()) add("texmf-shared");
   std::ostringstream out;
   out << std::hex << std::setfill('0') << std::setw(16) << hash;
   return out.str();
@@ -1557,6 +1569,7 @@ std::string profile_xdv_cache_key(const RendererConfig &cfg) {
   add(path_utf8(path_for_identity(cfg.profile_root)));
   add(path_utf8(path_for_identity(cfg.texmf_root)));
   add(path_utf8(path_for_identity(cfg.runtime_root)));
+  if (!bundled_shared_opentype(cfg).empty()) add("texmf-shared");
   std::ostringstream out;
   out << std::hex << std::setfill('0') << std::setw(16) << hash;
   return out.str();

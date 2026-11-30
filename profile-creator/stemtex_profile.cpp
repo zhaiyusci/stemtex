@@ -587,7 +587,15 @@ fs::path require_texmf_root(const StemTeXProfileContext *context) {
 
 fs::path requirement_path(const fs::path &texmf_root, const Requirement &requirement) {
   if (requirement.root == RequirementRoot::TexmfDist) {
-    return texmf_root / "texmf-dist" / utf8_path(requirement.relative_path);
+    const fs::path relative = utf8_path(requirement.relative_path);
+    const fs::path regular = texmf_root / "texmf-dist" / relative;
+    if (!relative.empty() && *relative.begin() == "fonts" && !fs::is_regular_file(regular)) {
+      const fs::path runtime = fs::is_regular_file(texmf_root / "tree-id.txt")
+          ? texmf_root.parent_path() : texmf_root;
+      if (fs::is_regular_file(runtime / "VERSION"))
+        return runtime / "texmf-shared" / relative;
+    }
+    return regular;
   }
   return system_fonts_root() / utf8_path(requirement.relative_path);
 }

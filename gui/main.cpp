@@ -24,7 +24,6 @@
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QMetaObject>
-#include <QPdfDocument>
 #include <QProcess>
 #include <QImage>
 #include <QImageWriter>
@@ -315,19 +314,6 @@ CroppedPreview padRenderedPreview(const QImage &source, int dpi, double paddingP
   return {white, displaySizeForRenderedPixels(white.size(), pixelsPerPoint)};
 }
 
-CroppedPreview renderPdfPreview(const QString &pdfPath, int dpi, double paddingPt) {
-  QPdfDocument source;
-  QPdfDocument::Error error = source.load(pdfPath);
-  if (error != QPdfDocument::Error::None || source.pageCount() <= 0) return {};
-
-  double pixelsPerPoint = qMax(1.0, static_cast<double>(dpi) / 72.0);
-  QSizeF points = source.pagePointSize(0);
-  QSize imageSize(qMax(1, static_cast<int>(std::ceil(points.width() * pixelsPerPoint))),
-                  qMax(1, static_cast<int>(std::ceil(points.height() * pixelsPerPoint))));
-  QImage page = source.render(0, imageSize);
-  return padRenderedPreview(page, dpi, paddingPt);
-}
-
 double svgLengthPt(const QString &svg, const QString &attribute) {
   QString single = attribute + "='";
   QString dbl = attribute + "=\"";
@@ -383,6 +369,13 @@ CroppedPreview renderSvgPreview(const QString &svgPath, int dpi, double paddingP
   painter.end();
 
   return padRenderedPreview(image, dpi, paddingPt);
+}
+
+bool hasPdfMarkers(const QString &path) {
+  QFile file(path);
+  return file.open(QIODevice::ReadOnly) && file.read(5) == "%PDF-" &&
+         file.seek(qMax<qint64>(5, file.size() - 1024)) &&
+         file.readAll().trimmed().endsWith("%%EOF");
 }
 
 int runSmoke(const QString &repoRoot, const QString &runtimeRoot, const QString &profileRoot, const QString &texmfRoot) {
@@ -445,23 +438,16 @@ int runSmoke(const QString &repoRoot, const QString &runtimeRoot, const QString 
 
   QString pdfPath = QString::fromUtf8(pdfResult.output_path_utf8);
   QString summary = QString::fromUtf8(pdfResult.summary_json_utf8);
-  QPdfDocument pdf;
-  QPdfDocument::Error pdfError = pdf.load(pdfPath);
-  int pages = pdf.pageCount();
-  QSizeF pageSize = pages > 0 ? pdf.pagePointSize(0) : QSizeF();
-  CroppedPreview cropped = renderPdfPreview(pdfPath, 300, 8.0);
-  printf("pdf=%s\nsummary=%s\nqtPdfError=%d pages=%d pagePoints=%.2fx%.2f croppedPixels=%dx%d\n",
-         pdfPath.toUtf8().constData(), summary.toUtf8().constData(),
-         (int)pdfError, pages, pageSize.width(), pageSize.height(), cropped.image.width(), cropped.image.height());
+  printf("pdf=%s\nsummary=%s\n", pdfPath.toUtf8().constData(), summary.toUtf8().constData());
   logLine(QString("pdf=%1").arg(pdfPath));
   logLine(QString("summary=%1").arg(summary));
-  logLine(QString("qtPdfError=%1 pages=%2 pagePoints=%3x%4 croppedPixels=%5x%6")
-              .arg((int)pdfError)
-              .arg(pages)
-              .arg(pageSize.width())
-              .arg(pageSize.height())
-              .arg(cropped.image.width())
-              .arg(cropped.image.height()));
+  if (!hasPdfMarkers(pdfPath)) {
+    fprintf(stderr, "missing PDF header or trailer: %s\n", pdfPath.toUtf8().constData());
+    logLine(QString("missing PDF header or trailer: %1").arg(pdfPath));
+    stemtex_renderer_free_output_result(&pdfResult);
+    stemtex_renderer_destroy(renderer);
+    return 1;
+  }
   if (!summary.contains("\"xdvipdfmxMode\":\"daemon-dll\"") &&
       !summary.contains("\"xdvipdfmxMode\":\"dll\"") &&
       !summary.contains("\"xdvipdfmxMode\":\"process-isolated\"")) {
@@ -496,7 +482,7 @@ int runSmoke(const QString &repoRoot, const QString &runtimeRoot, const QString 
               .arg(svgSize.height())
               .arg(svgPreview.image.width())
               .arg(svgPreview.image.height()));
-  if (!svgSummary.contains("\"dvisvgmMode\":\"daemon-dll\"") || svgPreview.image.isNull()) {
+  if (!svgSummary.contains("\"dvisvgmMode\":\"daemon-dll\"") || svgPreview.image.isNull() || svgSize.isEmpty()) {
     fprintf(stderr, "expected dvisvgm SVG output, got summary=%s\n", svgSummary.toUtf8().constData());
     logLine(QString("expected dvisvgm SVG output"));
     stemtex_renderer_free_output_result(&svgResult);
@@ -504,41 +490,11 @@ int runSmoke(const QString &repoRoot, const QString &runtimeRoot, const QString 
     stemtex_renderer_destroy(renderer);
     return 1;
   }
-  if (pageSize.isValid() && svgSize.isValid() &&
-      (std::abs(pageSize.width() - svgSize.width()) > 0.25 ||
-       std::abs(pageSize.height() - svgSize.height()) > 0.25)) {
-    fprintf(stderr, "SVG page size %.3fx%.3f does not match PDF page size %.3fx%.3f\n",
-            svgSize.width(), svgSize.height(), pageSize.width(), pageSize.height());
-    logLine(QString("SVG page size mismatch svg=%1x%2 pdf=%3x%4")
-                .arg(svgSize.width())
-                .arg(svgSize.height())
-                .arg(pageSize.width())
-                .arg(pageSize.height()));
-    stemtex_renderer_free_output_result(&svgResult);
-    stemtex_renderer_free_output_result(&pdfResult);
-    stemtex_renderer_destroy(renderer);
-    return 1;
-  }
-  const int expectedPreviewHeight = static_cast<int>(std::ceil(pageSize.height() * 300.0 / 72.0))
+  const int expectedPreviewHeight = static_cast<int>(std::ceil(svgSize.height() * 300.0 / 72.0))
                                     + 2 * qRound(8.0 * 300.0 / 72.0);
-  if (cropped.image.height() != expectedPreviewHeight) {
+  if (svgPreview.image.height() != expectedPreviewHeight) {
     logLine(QString("preview lost logical page height: expected=%1 actual=%2")
-                .arg(expectedPreviewHeight).arg(cropped.image.height()));
-    stemtex_renderer_free_output_result(&svgResult);
-    stemtex_renderer_free_output_result(&pdfResult);
-    stemtex_renderer_destroy(renderer);
-    return 1;
-  }
-  if (!cropped.image.isNull() && !svgPreview.image.isNull() &&
-      (std::abs(cropped.image.width() - svgPreview.image.width()) > 8 ||
-       std::abs(cropped.image.height() - svgPreview.image.height()) > 8)) {
-    fprintf(stderr, "SVG preview crop %dx%d does not match PDF preview crop %dx%d\n",
-            svgPreview.image.width(), svgPreview.image.height(), cropped.image.width(), cropped.image.height());
-    logLine(QString("SVG preview crop mismatch svg=%1x%2 pdf=%3x%4")
-                .arg(svgPreview.image.width())
-                .arg(svgPreview.image.height())
-                .arg(cropped.image.width())
-                .arg(cropped.image.height()));
+                .arg(expectedPreviewHeight).arg(svgPreview.image.height()));
     stemtex_renderer_free_output_result(&svgResult);
     stemtex_renderer_free_output_result(&pdfResult);
     stemtex_renderer_destroy(renderer);
@@ -547,7 +503,7 @@ int runSmoke(const QString &repoRoot, const QString &runtimeRoot, const QString 
   stemtex_renderer_free_output_result(&svgResult);
   stemtex_renderer_free_output_result(&pdfResult);
   stemtex_renderer_destroy(renderer);
-  return pdfError == QPdfDocument::Error::None && pages > 0 && !svgPreview.image.isNull() ? 0 : 1;
+  return 0;
 }
 
 int runLuaSmoke(const stemtex::LuaBackendConfig &config) {
@@ -564,10 +520,10 @@ int runLuaSmoke(const stemtex::LuaBackendConfig &config) {
       qCritical().noquote() << result.error;
       return 1;
     }
-    const auto preview = svg ? renderSvgPreview(result.outputPath, 300, 8.0)
-                             : renderPdfPreview(result.outputPath, 300, 8.0);
-    if (preview.image.isNull()) {
-      qCritical().noquote() << "Cannot preview" << result.outputPath;
+    const bool valid = svg ? !renderSvgPreview(result.outputPath, 300, 8.0).image.isNull()
+                           : hasPdfMarkers(result.outputPath);
+    if (!valid) {
+      qCritical().noquote() << "Invalid output" << result.outputPath;
       return 1;
     }
     qInfo().noquote() << result.summary;
@@ -665,15 +621,15 @@ class MainWindow : public QMainWindow {
     encodingCombo_->addItems({"UTF-8", "GBK", "Big5"});
     encodingCombo_->setCurrentText("UTF-8");
     outputCombo_ = new QComboBox(central);
-    outputCombo_->addItem("PDF", STEMTEX_OUTPUT_PDF);
     outputCombo_->addItem("SVG", STEMTEX_OUTPUT_SVG);
-    outputCombo_->setCurrentIndex(0);
+    outputCombo_->addItem("PDF", STEMTEX_OUTPUT_PDF);
+    outputCombo_->setToolTip(QStringLiteral("SVG 支持应用内预览及 PNG 导出，PDF 由系统阅读器打开。"));
     renderButton_ = new QPushButton("排版", central);
     copyImageButton_ = new QPushButton("复制图像", central);
     copyImageButton_->setEnabled(false);
     saveImageButton_ = new QPushButton("保存图像", central);
     saveImageButton_->setEnabled(false);
-    openButton_ = new QPushButton("打开 PDF", central);
+    openButton_ = new QPushButton("打开 SVG", central);
     openButton_->setEnabled(false);
     layoutRow->addWidget(widthLabel);
     layoutRow->addWidget(widthSlider_, 1);
@@ -781,7 +737,12 @@ class MainWindow : public QMainWindow {
     connect(dpiSpin_, &QSpinBox::valueChanged, this, [this](int) { rerenderLastPreview(); });
     connect(paddingSpin_, &QDoubleSpinBox::valueChanged, this, [this](double) { rerenderLastPreview(); });
     connect(encodingCombo_, &QComboBox::currentTextChanged, this, [this](const QString &) { scheduleAutoRender(); });
-    connect(outputCombo_, &QComboBox::currentIndexChanged, this, [this](int) { scheduleAutoRender(); });
+    connect(outputCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
+      clearPreview(selectedOutputFormat() == STEMTEX_OUTPUT_PDF
+                       ? QStringLiteral("PDF 排版成功后可使用「打开 PDF」。") : QString());
+      setPreviewWarning(STEMTEX_RENDER_OUTCOME_OK, 0, QString());
+      scheduleAutoRender();
+    });
     connect(texmfButton_, &QPushButton::clicked, this, [this]() { chooseTexmfRoot(); });
     connect(engineCombo_, &QComboBox::currentIndexChanged, this, [this](int) { switchEngine(); });
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this](int) { switchProfile(); });
@@ -1033,7 +994,10 @@ class MainWindow : public QMainWindow {
 
   void updateOutputActions() {
     const bool current = hasCurrentOutput();
-    const bool ready = current && !lastPreview_.isNull();
+    const bool svg = selectedOutputFormat() == STEMTEX_OUTPUT_SVG;
+    const bool ready = current && svg && !lastPreview_.isNull();
+    dpiSpin_->setEnabled(svg);
+    paddingSpin_->setEnabled(svg);
     copyImageButton_->setEnabled(ready);
     saveImageButton_->setEnabled(ready);
     openButton_->setEnabled(current);
@@ -1061,8 +1025,8 @@ class MainWindow : public QMainWindow {
   }
 
   StemTeXOutputFormat selectedOutputFormat() const {
-    int value = outputCombo_ ? outputCombo_->currentData().toInt() : STEMTEX_OUTPUT_PDF;
-    return value == STEMTEX_OUTPUT_SVG ? STEMTEX_OUTPUT_SVG : STEMTEX_OUTPUT_PDF;
+    return outputCombo_ && outputCombo_->currentData().toInt() == STEMTEX_OUTPUT_PDF
+               ? STEMTEX_OUTPUT_PDF : STEMTEX_OUTPUT_SVG;
   }
 
   QString selectedOutputFormatText() const {
@@ -1301,14 +1265,11 @@ class MainWindow : public QMainWindow {
 
   void clearProfileOutput() {
     lastOutput_.reset();
-    lastPreview_ = QImage();
-    lastPreviewDisplaySize_ = QSize();
+    clearPreview();
     lastSummaryText_.clear();
     lastOutcomeMessage_.clear();
     lastOutcomeCode_ = STEMTEX_RENDER_OUTCOME_OK;
     lastIssueFlags_ = 0;
-    croppedPreview_->clear();
-    croppedPreview_->setText(QString());
     setPreviewWarning(STEMTEX_RENDER_OUTCOME_OK, 0, QString());
     details_->clear();
     updateOutputActions();
@@ -1687,27 +1648,17 @@ class MainWindow : public QMainWindow {
     });
   }
 
-  void showCroppedPreview(const QString &pdfPath) {
-    CroppedPreview cropped = renderPdfPreview(pdfPath, dpiSpin_->value(), paddingSpin_->value());
-    if (cropped.image.isNull()) {
-      lastPreview_ = QImage();
-      lastPreviewDisplaySize_ = QSize();
-      croppedPreview_->clear();
-      croppedPreview_->setText("PDF preview failed");
-      return;
-    }
-    lastPreview_ = cropped.image;
-    lastPreviewDisplaySize_ = cropped.displaySize;
-    updatePreviewPixmap();
+  void clearPreview(const QString &message = {}) {
+    lastPreview_ = QImage();
+    lastPreviewDisplaySize_ = QSize();
+    croppedPreview_->clear();
+    croppedPreview_->setText(message);
   }
 
   void showSvgPreview(const QString &svgPath) {
     CroppedPreview preview = renderSvgPreview(svgPath, dpiSpin_->value(), paddingSpin_->value());
     if (preview.image.isNull()) {
-      lastPreview_ = QImage();
-      lastPreviewDisplaySize_ = QSize();
-      croppedPreview_->clear();
-      croppedPreview_->setText("SVG preview failed");
+      clearPreview(QStringLiteral("SVG 预览失败。"));
       return;
     }
     lastPreview_ = preview.image;
@@ -1719,12 +1670,12 @@ class MainWindow : public QMainWindow {
     if (format.compare("svg", Qt::CaseInsensitive) == 0) {
       showSvgPreview(outputPath);
     } else {
-      showCroppedPreview(outputPath);
+      clearPreview(QStringLiteral("PDF 已生成，点击「打开 PDF」用系统阅读器查看。"));
     }
   }
 
   void rerenderLastPreview() {
-    if (!hasCurrentOutput()) return;
+    if (!hasCurrentOutput() || selectedOutputFormat() != STEMTEX_OUTPUT_SVG) return;
     showOutputPreview(lastOutput_->path, lastOutput_->format);
     updateOutputActions();
     updateDetailsText();
@@ -1739,27 +1690,30 @@ class MainWindow : public QMainWindow {
   void savePreviewImage() {
     if (!hasCurrentOutput() || lastPreview_.isNull()) return;
     const uint64_t requestId = lastOutput_->requestId;
-    QStringList filters = {"PNG image (*.png)", "BMP image (*.bmp)"};
-    const auto formats = QImageWriter::supportedImageFormats();
-    if (formats.contains("jpeg") || formats.contains("jpg")) filters.insert(1, "JPEG image (*.jpg *.jpeg)");
-    QString selectedFilter = filters.front();
-    const QString path = QFileDialog::getSaveFileName(this, "Save image", QDir::home().filePath("stemtex-snippet.png"),
-                                                      filters.join(";;"), &selectedFilter);
+    QFileDialog dialog(this, QStringLiteral("保存 PNG 图像"), QDir::homePath(),
+                       QStringLiteral("PNG 图像 (*.png)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix("png");
+    dialog.selectFile("stemtex-snippet.png");
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QString path = dialog.selectedFiles().value(0);
     if (path.isEmpty()) return;
     if (!hasCurrentOutput() || lastOutput_->requestId != requestId || lastPreview_.isNull()) {
       statusBar()->showMessage(QStringLiteral("排版结果已更改，未保存图像。"), 5000);
       return;
     }
 
-    QByteArray format = QFileInfo(path).suffix().toLower().toLatin1();
-    if (format.isEmpty()) format = selectedFilter.section(' ', 0, 0).toLower().toLatin1();
+    if (QFileInfo(path).suffix().compare("png", Qt::CaseInsensitive) != 0) {
+      statusBar()->showMessage(QStringLiteral("请使用 .png 文件名保存图像。"), 5000);
+      return;
+    }
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
       statusBar()->showMessage(QStringLiteral("保存失败：%1").arg(file.errorString()), 5000);
       return;
     }
-    QImageWriter writer(&file, format);
+    QImageWriter writer(&file, "png");
     if (!writer.write(lastPreview_)) {
       statusBar()->showMessage(QStringLiteral("保存失败：%1").arg(writer.errorString()), 5000);
       return;
@@ -1803,9 +1757,7 @@ class MainWindow : public QMainWindow {
   }
 
   void updateDetailsText() {
-    if (!hasCurrentOutput() || lastPreview_.isNull()) return;
-    const QString previewLabel = lastOutput_->format.compare("svg", Qt::CaseInsensitive) == 0 ? "SVG preview raster"
-                                                                                               : "PDF preview";
+    if (!hasCurrentOutput()) return;
     QString outcomeText;
     if (lastOutcomeCode_ != STEMTEX_RENDER_OUTCOME_OK || lastIssueFlags_ != 0) {
       outcomeText = QString("outcome: %1, issue flags: %2, %3\n")
@@ -1813,15 +1765,17 @@ class MainWindow : public QMainWindow {
                         .arg(lastIssueFlags_)
                         .arg(lastOutcomeMessage_);
     }
-    details_->setPlainText(QString("%1: %2 x %3 px, displayed %4 x %5 px, %6 dpi, %7 pt padding\n")
-                               .arg(previewLabel)
+    QString previewText;
+    if (!lastPreview_.isNull()) {
+      previewText = QString("SVG preview raster: %1 x %2 px, displayed %3 x %4 px, %5 dpi, %6 pt padding\n")
                                .arg(lastPreview_.width())
                                .arg(lastPreview_.height())
                                .arg(lastPreviewDisplaySize_.width())
                                .arg(lastPreviewDisplaySize_.height())
                                .arg(dpiSpin_->value())
-                               .arg(paddingSpin_->value(), 0, 'f', 1) +
-                           outcomeText + lastSummaryText_);
+                               .arg(paddingSpin_->value(), 0, 'f', 1);
+    }
+    details_->setPlainText(previewText + outcomeText + lastSummaryText_);
   }
 
   void updatePreviewMinimumWidth(double widthPt) {

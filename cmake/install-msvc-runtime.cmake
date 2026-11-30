@@ -18,7 +18,13 @@ if(NOT msvc_crt_dir AND DEFINED ENV{VCToolsRedistDir})
   endif()
 endif()
 
-foreach(runtime_dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll vcruntime140_1.dll)
+set(msvc_crt_names msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
+set(gui_crt_names msvcp140_1.dll msvcp140_2.dll)
+set(required_crt_names ${msvc_crt_names})
+if(STEMTEX_BUILD_GUI)
+  list(APPEND required_crt_names ${gui_crt_names})
+endif()
+foreach(runtime_dll IN LISTS required_crt_names)
   if(NOT msvc_crt_dir OR NOT EXISTS "${msvc_crt_dir}/${runtime_dll}")
     install(CODE [[
       message(FATAL_ERROR "Missing x64 Visual C++ redistributable DLLs. Install the VC++ Redist component in Visual Studio or set STEMTEX_MSVC_CRT_DIR to the matching x64 CRT directory.")
@@ -28,9 +34,11 @@ foreach(runtime_dll msvcp140.dll msvcp140_1.dll msvcp140_2.dll vcruntime140.dll 
 endforeach()
 
 # The GUI, SDK hosts and worker processes each load from their own directory.
-file(GLOB msvc_crt_files LIST_DIRECTORIES false "${msvc_crt_dir}/*.dll")
+set(msvc_crt_files ${msvc_crt_names})
+list(TRANSFORM msvc_crt_files PREPEND "${msvc_crt_dir}/")
 install(FILES ${msvc_crt_files} DESTINATION runtime/bin/sdk)
 install(FILES ${msvc_crt_files} DESTINATION runtime/bin/windows)
 if(STEMTEX_BUILD_GUI)
-  install(FILES ${msvc_crt_files} DESTINATION gui)
+  list(TRANSFORM gui_crt_names PREPEND "${msvc_crt_dir}/")
+  install(FILES ${msvc_crt_files} ${gui_crt_names} DESTINATION gui)
 endif()

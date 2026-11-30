@@ -78,18 +78,11 @@ if(STEMTEX_BUILD_GUI)
   install(DIRECTORY "$<TARGET_FILE_DIR:stemtex-renderer-gui>/"
     DESTINATION gui
     FILES_MATCHING
-      PATTERN "*.dll"
-      PATTERN "*.exe"
+      REGEX "/Qt6(Core|Gui|Widgets|Svg)d?\\.dll$"
+      REGEX "/platforms/qwindowsd?\\.dll$"
       PATTERN "qt.conf"
       PATTERN "CMakeFiles" EXCLUDE
       PATTERN "*_autogen" EXCLUDE
-      PATTERN "qscintilla2_qt6.dll" EXCLUDE
-      PATTERN "stemtex-renderer.dll" EXCLUDE
-      PATTERN "stemtex-renderer.lib" EXCLUDE
-      PATTERN "stemtex-renderer.exp" EXCLUDE
-      PATTERN "stemtex-profile.dll" EXCLUDE
-      PATTERN "stemtex-profile.lib" EXCLUDE
-      PATTERN "stemtex-profile.exp" EXCLUDE
   )
   install(CODE [[
     file(REMOVE_RECURSE
@@ -116,12 +109,14 @@ install(DIRECTORY gui/profiles/unicodemath/
 )
 
 include(cmake/install-trimmed-texmf.cmake)
+stemtex_install_shared_fonts(COMPONENT LuaHBTeX ${luahbtex_install_option})
 stemtex_install_texmf(runtime/luatex/texmf-dist LuaHBTeX COMPONENT LuaHBTeX ${luahbtex_install_option})
 configure_file(cmake/prepare-luatex-tree.cmake.in prepare-luatex-tree.cmake @ONLY)
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/prepare-luatex-tree.cmake"
   COMPONENT LuaHBTeX ${luahbtex_install_option})
 
 if(STEMTEX_INSTALL_TEXMF)
+  stemtex_install_shared_fonts()
   stemtex_install_texmf(runtime/texmf-dist XeTeX)
   install(CODE [=[
     set(runtime_root "${CMAKE_INSTALL_PREFIX}/runtime")
@@ -133,15 +128,16 @@ if(STEMTEX_INSTALL_TEXMF)
 TEXMFROOT = $SELFAUTOPARENT
 TEXMFDIST = $TEXMFROOT/texmf-dist
 TEXMFMAIN = $TEXMFDIST
+TEXMFSHARED = $TEXMFROOT/texmf-shared
 TEXMFSYSVAR = $TEXMFROOT/texmf-var
 TEXMFSYSCONFIG = $TEXMFROOT/texmf-config
 TEXMFVAR = $TEXMFROOT/texmf-var
 TEXMFCONFIG = $TEXMFROOT/texmf-config
 TEXMFLOCAL = $TEXMFROOT/texmf-local
 TEXMFHOME = $TEXMFROOT/texmf-home
-TEXMF = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST}
-TEXMFDBS = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST}
-SYSTEXMF = $TEXMFSYSVAR;$TEXMFLOCAL;$TEXMFDIST
+TEXMF = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST,$TEXMFSHARED}
+TEXMFDBS = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST,$TEXMFSHARED}
+SYSTEXMF = $TEXMFSYSVAR;$TEXMFLOCAL;$TEXMFDIST;$TEXMFSHARED
 TEXMFCACHE = $TEXMFVAR
 VARTEXFONTS = $TEXMFVAR/fonts
 TEXFORMATS = $TEXMFVAR/web2c/$engine;$TEXMFVAR/web2c
@@ -175,6 +171,8 @@ dumylang dumyhyph.tex
   <dir>C:/Windows/fonts</dir>
   <dir>${runtime_xml}/texmf-dist/fonts/opentype</dir>
   <dir>${runtime_xml}/texmf-dist/fonts/truetype</dir>
+  <dir>${runtime_xml}/texmf-shared/fonts/opentype</dir>
+  <dir>${runtime_xml}/texmf-shared/fonts/truetype</dir>
   <cachedir>${runtime_xml}/texmf-var/fonts/cache</cachedir>
   <include ignore_missing=\"yes\">conf.d</include>
   <config><rescan><int>30</int></rescan></config>

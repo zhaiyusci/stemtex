@@ -10,10 +10,6 @@
   #error AppVersion must be passed with /DAppVersion=...
 #endif
 
-#if !FileExists(SourceDir + "\gui\imageformats\qjpeg.dll")
-  #error Missing Qt JPEG plugin in the package stage
-#endif
-
 [Setup]
 AppId={{7B625C5A-3D8E-48D8-B65A-5357444E8C62}
 AppName=StemTeX
@@ -57,15 +53,22 @@ Source: "{#SourceDir}\runtime\bin\windows\dvipdfmxdaemon.dll"; DestDir: "{app}\r
 Source: "{#SourceDir}\runtime\bin\windows\xdvipdfmxdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\dvisvgmdaemon.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\dvisvgmdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\sdk\*"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion; Excludes: "stemtex-renderer.dll"
+Source: "{#SourceDir}\runtime\bin\sdk\stemtex-profile.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\sdk\stemtex-renderer.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: xetex or gui; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\sdk\*"; DestDir: "{app}\runtime\sdk"; Components: runtime; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "stemtex_renderer.h,stemtex-renderer.lib"
 Source: "{#SourceDir}\runtime\sdk\include\stemtex_renderer.h"; DestDir: "{app}\runtime\sdk\include"; Components: xetex; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\sdk\lib\stemtex-renderer.lib"; DestDir: "{app}\runtime\sdk\lib"; Components: xetex; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\windows\msvcp140*.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\windows\vcruntime140*.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\windows\concrt140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\runtime\bin\windows\vccorlib140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\runtime\bin\windows\msvcp140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\sdk\msvcp140.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\gui\msvcp140.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\windows\vcruntime140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\sdk\vcruntime140.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\gui\vcruntime140.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\windows\vcruntime140_1.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\sdk\vcruntime140_1.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\gui\vcruntime140_1.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\msvcp140_1.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\msvcp140_2.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\VERSION"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\StemTeX.ico"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\xetexdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: xetex; Flags: ignoreversion
@@ -98,15 +101,28 @@ Type: files; Name: "{app}\runtime\bin\luatex\{#DllName}"; Components: not luatex
 
 [Files]
 #define public LuaDataRoot "runtime\luatex"
+#define public SharedFontsRoot "runtime\texmf-shared"
 #if !FileExists(SourceDir + "\" + LuaDataRoot + "\tree-id.txt") || !FileExists(SourceDir + "\" + LuaDataRoot + "\texmf-dist\tex\luatex\luaotfload\luaotfload-main.lua")
   #error Missing bundled LuaTeX default profile data in the package stage
 #endif
+#if !FileExists(SourceDir + "\" + SharedFontsRoot + "\fonts\opentype\public\lm\lmroman10-regular.otf")
+  #error Missing shared fonts in the package stage
+#endif
 Source: "{#SourceDir}\{#LuaDataRoot}\*"; DestDir: "{app}\{#LuaDataRoot}"; Components: luatex and texmf; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\runtime\texmf-dist\*"; DestDir: "{app}\runtime\texmf-dist"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: xetex and texmf
+Source: "{#SourceDir}\{#SharedFontsRoot}\*"; DestDir: "{app}\{#SharedFontsRoot}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: (xetex or luatex) and texmf
 #define DefaultProfile SourceDir + "\gui\profiles\unicodemath"
 Source: "{#DefaultProfile}\preamble.tex"; DestDir: "{app}\gui\profiles\unicodemath"; Components: texmf or gui; Flags: ignoreversion
 Source: "{#DefaultProfile}\warmup.tex"; DestDir: "{app}\gui\profiles\unicodemath"; Components: texmf or gui; Flags: ignoreversion
-Source: "{#SourceDir}\gui\*"; DestDir: "{app}\gui"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui; Excludes: "profiles\unicodemath\preamble.tex,profiles\unicodemath\warmup.tex,qscintilla2_qt6.dll,build\*,*.aux,*.log,*.pdf,*.xdv,*.synctex.gz"
+Source: "{#SourceDir}\gui\stemtex-renderer-gui.exe"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\stemtex-profile-creator.exe"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\Qt6Core.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\Qt6Gui.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\Qt6Widgets.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\Qt6Svg.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\platforms\qwindows.dll"; DestDir: "{app}\gui\platforms"; Components: gui; Flags: ignoreversion
+Source: "{#SourceDir}\gui\qt.conf"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\gui\profiles\*"; DestDir: "{app}\gui\profiles"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui; Excludes: "unicodemath\preamble.tex,unicodemath\warmup.tex,build\*,*.aux,*.log,*.pdf,*.xdv,*.synctex.gz"
 
 [Icons]
 Name: "{autoprograms}\StemTeX Renderer GUI"; Filename: "{app}\gui\stemtex-renderer-gui.exe"; WorkingDir: "{app}\gui"; Components: gui
@@ -119,6 +135,29 @@ Filename: "{app}\runtime\refresh-profile-cache.bat"; Parameters: """{app}\gui\pr
 ; Inno retains files from deselected components on upgrade. Remove the engine's
 ; packaged files individually and preserve other files in these directories.
 Type: files; Name: "{app}\gui\qscintilla2_qt6.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\Qt6Pdf.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\Qt6Network.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\imageformats\qjpeg.dll"; Check: IsUpgradeInThisDirectory
+Type: dirifempty; Name: "{app}\gui\imageformats"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\concrt140.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\concrt140.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\concrt140.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\vccorlib140.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\vccorlib140.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\vccorlib140.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\msvcp140_atomic_wait.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\msvcp140_atomic_wait.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\msvcp140_atomic_wait.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\msvcp140_codecvt_ids.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\msvcp140_codecvt_ids.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\msvcp140_codecvt_ids.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\vcruntime140_threads.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\vcruntime140_threads.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\vcruntime140_threads.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\msvcp140_1.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\msvcp140_2.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\msvcp140_1.dll"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\msvcp140_2.dll"; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\stemtex-renderer-gui.exe"; Components: not gui; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\stemtex-profile-creator.exe"; Components: not gui; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{autoprograms}\StemTeX Renderer GUI.lnk"; Components: not gui; Check: IsUpgradeInThisDirectory
@@ -145,16 +184,24 @@ Type: files; Name: "{app}\runtime\bin\luatex\build-manifest.json"; Components: n
 #define public TreePath TreeRoot
 #define public TreeName ""
 #define public TreeBytes 0
+#define public EmitFontMigration 0
 #sub RemoveTreeEntry
   #if TreeName != "." && TreeName != ".."
     #define private RelativePath TreePath
     #define private InstallPath StringChange(RelativePath, "{", "{{")
     #if DirExists(SourceDir + "\" + RelativePath)
       #expr ListTreeDirectory
-      Type: dirifempty; Name: "{app}\{#InstallPath}"; Components: not ({#TreeSelection}); Check: IsUpgradeInThisDirectory
+      #if !EmitFontMigration
+        Type: dirifempty; Name: "{app}\{#InstallPath}"; Components: not ({#TreeSelection}); Check: IsUpgradeInThisDirectory
+      #endif
     #else
-      #expr TreeBytes = TreeBytes + FileSize(SourceDir + "\" + RelativePath)
-      Type: files; Name: "{app}\{#InstallPath}"; Components: not ({#TreeSelection}); Check: IsUpgradeInThisDirectory
+      #if EmitFontMigration
+        #define private FontPath StringChange(Copy(RelativePath, Len(SharedFontsRoot) + 2, Len(RelativePath)), "'", "''")
+        RemoveLegacyBundledFont('{#FontPath}', '{#GetSHA256OfFile(SourceDir + "\" + RelativePath)}');
+      #else
+        #expr TreeBytes = TreeBytes + FileSize(SourceDir + "\" + RelativePath)
+        Type: files; Name: "{app}\{#InstallPath}"; Components: not ({#TreeSelection}); Check: IsUpgradeInThisDirectory
+      #endif
     #endif
   #endif
 #endsub
@@ -175,6 +222,11 @@ Type: dirifempty; Name: "{app}\{#TreeRoot}"; Components: not ({#TreeSelection});
 #expr TreeBytes = FileExists(XeFormat) ? FileSize(XeFormat) : 0
 #expr ListTreeDirectory
 #define XeTreeBytes TreeBytes
+Type: dirifempty; Name: "{app}\{#TreeRoot}"; Components: not ({#TreeSelection}); Check: IsUpgradeInThisDirectory
+#expr TreeRoot = SharedFontsRoot, TreePath = TreeRoot, TreeSelection = "(xetex or luatex) and texmf"
+#expr TreeBytes = 0
+#expr ListTreeDirectory
+#define SharedFontBytes TreeBytes
 Type: dirifempty; Name: "{app}\{#TreeRoot}"; Components: not ({#TreeSelection}); Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\profiles\*\warmup.xdv"
 Type: files; Name: "{app}\gui\profiles\*\warmup.aux"
@@ -205,6 +257,72 @@ const
 
 var
   TypeChanged, ComponentChecked: TNotifyEvent;
+  UpgradingInPlace: Boolean;
+
+function IsOrdinaryInstallFile(const FileName: String): Boolean;
+var
+  Path, AppDir: String;
+  Entry: TFindRec;
+begin
+  Result := False;
+  if not FileExists(FileName) then
+    Exit;
+  Path := FileName;
+  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  repeat
+    if not FindFirst(Path, Entry) then
+      Exit;
+    try
+      if Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then
+        Exit;
+    finally
+      FindClose(Entry);
+    end;
+    if CompareText(Path, AppDir) = 0 then begin
+      Result := True;
+      Exit;
+    end;
+    Path := ExtractFileDir(Path);
+  until Length(Path) < Length(AppDir);
+end;
+
+procedure RemoveMatchingFont(const FileName, ExpectedHash: String);
+begin
+  if IsOrdinaryInstallFile(FileName) then
+    if CompareText(GetSHA256OfFile(FileName), ExpectedHash) = 0 then
+      if not DeleteFile(FileName) then
+        Log('Could not remove old bundled font: ' + FileName);
+end;
+
+procedure RemoveLegacyBundledFont(const RelativeName, ExpectedHash: String);
+var
+  SharedFile: String;
+begin
+  try
+    if WizardIsComponentSelected('texmf') then begin
+      SharedFile := ExpandConstant('{app}\{#SharedFontsRoot}\') + RelativeName;
+      if not IsOrdinaryInstallFile(SharedFile) then
+        Exit;
+      if CompareText(GetSHA256OfFile(SharedFile), ExpectedHash) <> 0 then
+        Exit;
+    end;
+    RemoveMatchingFont(ExpandConstant('{app}\runtime\texmf-dist\') + RelativeName, ExpectedHash);
+    RemoveMatchingFont(ExpandConstant('{app}\{#LuaDataRoot}\texmf-dist\') + RelativeName, ExpectedHash);
+  except
+    Log('Could not check a previous bundled font: ' + RelativeName + ' ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    UpgradingInPlace := IsUpgradeInThisDirectory
+  else if (CurStep = ssPostInstall) and UpgradingInPlace then begin
+    { Retire only unchanged copies after the new shared copy is installed. }
+    #expr TreeRoot = SharedFontsRoot, TreePath = TreeRoot, EmitFontMigration = 1
+    #expr ListTreeDirectory
+  end;
+end;
 
 procedure UpdateBundledTreeSize;
 var
@@ -212,7 +330,7 @@ var
   Row: Integer;
   SizeText: String;
 begin
-  Bytes := 0;
+  Bytes := {#SharedFontBytes};
   if WizardIsComponentSelected('xetex') then
     Bytes := Bytes + {#XeTreeBytes};
   if WizardIsComponentSelected('luatex') then

@@ -9,15 +9,16 @@ file(WRITE "${dist}/web2c/texmf.cnf" [=[% StemTeX's relocatable LuaLaTeX tree.
 TEXMFROOT = $SELFAUTOPARENT/luatex
 TEXMFDIST = $TEXMFROOT/texmf-dist
 TEXMFMAIN = $TEXMFDIST
+TEXMFSHARED = $TEXMFROOT/../texmf-shared
 TEXMFSYSVAR = $TEXMFROOT/texmf-var
 TEXMFSYSCONFIG = $TEXMFROOT/texmf-config
 TEXMFVAR = $TEXMFSYSVAR
 TEXMFCONFIG = $TEXMFSYSCONFIG
 TEXMFLOCAL = $TEXMFROOT/texmf-local
 TEXMFHOME = $TEXMFROOT/texmf-home
-TEXMF = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST}
-TEXMFDBS = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST}
-SYSTEXMF = $TEXMFSYSVAR;$TEXMFLOCAL;$TEXMFDIST
+TEXMF = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST,$TEXMFSHARED}
+TEXMFDBS = {$TEXMFVAR,$TEXMFCONFIG,$TEXMFDIST,$TEXMFSHARED}
+SYSTEXMF = $TEXMFSYSVAR;$TEXMFLOCAL;$TEXMFDIST;$TEXMFSHARED
 TEXMFCACHE = $TEXMFVAR
 VARTEXFONTS = $TEXMFVAR/fonts
 OSFONTDIR = C:/Windows/Fonts
@@ -42,13 +43,17 @@ foreach(name cm cmextra latxfont)
 endforeach()
 file(WRITE "${dist}/fonts/map/pdftex/stemtex/pdftex.map" "${font_map}")
 
-# Relative names make identical packages share an ID across staging directories.
-file(GLOB_RECURSE files LIST_DIRECTORIES false RELATIVE "${dist}" "${dist}/*")
-list(SORT files)
+# Include fonts in the sibling shared tree so changed fonts invalidate Lua's
+# font index even when the LuaTeX-specific files stay the same.
 set(content_hashes "")
-foreach(relative IN LISTS files)
-  file(SHA256 "${dist}/${relative}" hash)
-  string(APPEND content_hashes "${hash} ${relative}\n")
+foreach(tree IN ITEMS "${dist}" "${root}/../texmf-shared")
+  file(GLOB_RECURSE files LIST_DIRECTORIES false RELATIVE "${tree}" "${tree}/*")
+  list(SORT files)
+  get_filename_component(tree_name "${tree}" NAME)
+  foreach(relative IN LISTS files)
+    file(SHA256 "${tree}/${relative}" hash)
+    string(APPEND content_hashes "${hash} ${tree_name}/${relative}\n")
+  endforeach()
 endforeach()
 string(SHA256 tree_id "${content_hashes}")
 file(WRITE "${root}/tree-id.txt" "${tree_id}\n")
