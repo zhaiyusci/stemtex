@@ -306,7 +306,9 @@ Use `-StageDir` and `-OutputDir` for a second build of the same version.
 
 Pass the release's third-party notices and corresponding-source instructions
 with `-ThirdPartyNoticesDir <directory>`. Setup installs that directory as
-`licenses` with every runtime selection.
+`licenses` with every runtime selection. See
+[Component licenses](COMPONENT_LICENSES.md) for the Windows build's notice
+and corresponding-source coverage.
 
 The installer offers XeTeX with the GUI and bundled fonts by default. The
 LuaTeX preset includes the macro packages, Lua modules and fonts for its
