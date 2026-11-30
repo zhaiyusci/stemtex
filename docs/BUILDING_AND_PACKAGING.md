@@ -304,6 +304,10 @@ older manifest. The script then generates the XeTeX format with that stage's
 own macro tree.
 Use `-StageDir` and `-OutputDir` for a second build of the same version.
 
+Pass the release's third-party notices and corresponding-source instructions
+with `-ThirdPartyNoticesDir <directory>`. Setup installs that directory as
+`licenses` with every runtime selection.
+
 The installer offers XeTeX with the GUI and bundled fonts by default. The
 LuaTeX preset includes the macro packages, Lua modules and fonts for its
 default profile. The two-engine preset

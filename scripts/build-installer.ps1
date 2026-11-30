@@ -3,6 +3,7 @@ param(
     [string]$BuildDir,
     [string]$StageDir,
     [string]$OutputDir,
+    [string]$ThirdPartyNoticesDir,
     [string]$CMake = 'cmake.exe',
     [string]$ISCC = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
 )
@@ -19,12 +20,20 @@ $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPS
 if (Test-Path -LiteralPath $StageDir) { throw "Package stage already exists. Choose a fresh -StageDir: $StageDir" }
 $CMake = (Get-Command -CommandType Application $CMake).Source
 $ISCC = (Get-Command -CommandType Application $ISCC).Source
+$notices = $null
+if ($ThirdPartyNoticesDir) {
+    $notices = Get-Item -LiteralPath $ThirdPartyNoticesDir
+    if (-not $notices.PSIsContainer) { throw "ThirdPartyNoticesDir must be a directory" }
+}
 New-Item -ItemType Directory -Path $StageDir | Out-Null
 
 & $CMake --install $BuildDir --config Release --prefix $StageDir
 if ($LASTEXITCODE -ne 0) { throw "CMake application install failed ($LASTEXITCODE)" }
 & $CMake --install $BuildDir --config Release --prefix $StageDir --component LuaHBTeX
 if ($LASTEXITCODE -ne 0) { throw "CMake LuaHBTeX component install failed ($LASTEXITCODE)" }
+if ($notices) {
+    Copy-Item -LiteralPath $notices.FullName -Destination (Join-Path $StageDir 'licenses') -Recurse
+}
 
 $runtime = Join-Path $StageDir 'runtime'
 if ((Get-Content -Raw -LiteralPath (Join-Path $runtime 'VERSION')).Trim() -ne $version) {

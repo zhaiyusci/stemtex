@@ -50,6 +50,9 @@ Name: "gui"; Description: "Renderer GUI and Profile Creator"; Types: full lua bo
 Name: "texmf"; Description: "{#BundledTreeDescription}"; Types: full lua both custom
 
 [Files]
+#if DirExists(SourceDir + "\licenses")
+Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Components: runtime; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 Source: "{#SourceDir}\runtime\bin\windows\dvipdfmxdaemon.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\xdvipdfmxdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\dvisvgmdaemon.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
@@ -103,7 +106,7 @@ Source: "{#SourceDir}\runtime\texmf-dist\*"; DestDir: "{app}\runtime\texmf-dist"
 #define DefaultProfile SourceDir + "\gui\profiles\unicodemath"
 Source: "{#DefaultProfile}\preamble.tex"; DestDir: "{app}\gui\profiles\unicodemath"; Components: texmf or gui; Flags: ignoreversion
 Source: "{#DefaultProfile}\warmup.tex"; DestDir: "{app}\gui\profiles\unicodemath"; Components: texmf or gui; Flags: ignoreversion
-Source: "{#SourceDir}\gui\*"; DestDir: "{app}\gui"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui; Excludes: "profiles\unicodemath\preamble.tex,profiles\unicodemath\warmup.tex,build\*,*.aux,*.log,*.pdf,*.xdv,*.synctex.gz"
+Source: "{#SourceDir}\gui\*"; DestDir: "{app}\gui"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: gui; Excludes: "profiles\unicodemath\preamble.tex,profiles\unicodemath\warmup.tex,qscintilla2_qt6.dll,build\*,*.aux,*.log,*.pdf,*.xdv,*.synctex.gz"
 
 [Icons]
 Name: "{autoprograms}\StemTeX Renderer GUI"; Filename: "{app}\gui\stemtex-renderer-gui.exe"; WorkingDir: "{app}\gui"; Components: gui
@@ -115,6 +118,7 @@ Filename: "{app}\runtime\refresh-profile-cache.bat"; Parameters: """{app}\gui\pr
 [InstallDelete]
 ; Inno retains files from deselected components on upgrade. Remove the engine's
 ; packaged files individually and preserve other files in these directories.
+Type: files; Name: "{app}\gui\qscintilla2_qt6.dll"; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\stemtex-renderer-gui.exe"; Components: not gui; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\stemtex-profile-creator.exe"; Components: not gui; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{autoprograms}\StemTeX Renderer GUI.lnk"; Components: not gui; Check: IsUpgradeInThisDirectory

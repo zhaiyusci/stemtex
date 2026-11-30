@@ -73,22 +73,15 @@ if(MSVC)
 endif()
 add_dependencies(stemtex-luatex-recovery-smoke stemtex-luatex-profile-smoke-copy-profile)
 
-set(QSCINTILLA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
-set(QSCINTILLA_INCLUDE_DIR "${QSCINTILLA_ROOT}/qscintilla-src/src")
-set(QSCINTILLA_LIBRARY "${QSCINTILLA_ROOT}/qscintilla-build/release/qscintilla2_qt6.lib")
-set(QSCINTILLA_DLL "${QSCINTILLA_ROOT}/qscintilla-build/release/qscintilla2_qt6.dll")
-if(NOT EXISTS "${QSCINTILLA_LIBRARY}" OR NOT EXISTS "${QSCINTILLA_DLL}")
-  message(FATAL_ERROR "QScintilla is not built. Expected ${QSCINTILLA_LIBRARY} and ${QSCINTILLA_DLL}")
-endif()
-
 add_executable(stemtex-renderer-gui WIN32
   main.cpp
+  tex_editor.h
   resources.qrc
   stemtex-renderer-gui.rc
 )
 target_compile_features(stemtex-renderer-gui PRIVATE cxx_std_17)
-target_link_libraries(stemtex-renderer-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Pdf Qt6::Svg stemtex-renderer stemtex-luatex-gui-backend "${QSCINTILLA_LIBRARY}")
-target_include_directories(stemtex-renderer-gui PRIVATE ../cpp-daemon "${QSCINTILLA_INCLUDE_DIR}")
+target_link_libraries(stemtex-renderer-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Pdf Qt6::Svg stemtex-renderer stemtex-luatex-gui-backend)
+target_include_directories(stemtex-renderer-gui PRIVATE ../cpp-daemon)
 if(MSVC)
   target_compile_options(stemtex-renderer-gui PRIVATE /utf-8)
   target_link_libraries(stemtex-renderer-gui PRIVATE delayimp)
@@ -101,9 +94,6 @@ add_custom_command(TARGET stemtex-renderer-gui POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           ${CMAKE_CURRENT_SOURCE_DIR}/qt.conf
           $<TARGET_FILE_DIR:stemtex-renderer-gui>/qt.conf
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${QSCINTILLA_DLL}
-          $<TARGET_FILE_DIR:stemtex-renderer-gui>
 )
 
 add_custom_target(stemtex-renderer-gui-copy-renderer

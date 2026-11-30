@@ -1,6 +1,7 @@
 #include "stemtex_renderer.h"
 #include "luatex_backend.h"
 #include "installed_engines.h"
+#include "tex_editor.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -49,12 +50,6 @@
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
-
-#ifndef QSCINTILLA_DLL
-#define QSCINTILLA_DLL
-#endif
-#include <Qsci/qscilexertex.h>
-#include <Qsci/qsciscintilla.h>
 
 #include <atomic>
 #include <chrono>
@@ -715,31 +710,8 @@ class MainWindow : public QMainWindow {
     rootLayout->addLayout(toolbar);
 
     auto *splitter = new QSplitter(Qt::Horizontal, central);
-    editor_ = new QsciScintilla(splitter);
-    editor_->setUtf8(true);
-    editor_->setText(defaultSnippet());
-    editor_->setWrapMode(QsciScintilla::WrapWord);
-    editor_->setMarginLineNumbers(0, true);
-    editor_->setMarginWidth(0, "0000");
-    editor_->setBraceMatching(QsciScintilla::SloppyBraceMatch);
-    editor_->setCaretLineVisible(true);
-    editor_->setCaretLineBackgroundColor(QColor(245, 248, 255));
-    editor_->setAutoIndent(true);
-    editor_->setIndentationsUseTabs(false);
-    editor_->setIndentationWidth(2);
-    editor_->setTabWidth(2);
-    editor_->setFolding(QsciScintilla::BoxedTreeFoldStyle);
-    QFont editorFont("Consolas", 11);
-    editor_->setFont(editorFont);
-    auto *lexer = new QsciLexerTeX(editor_);
-    lexer->setDefaultFont(editorFont);
-    lexer->setColor(QColor(34, 34, 34), QsciLexerTeX::Default);
-    lexer->setColor(QColor(0, 92, 175), QsciLexerTeX::Command);
-    lexer->setColor(QColor(105, 58, 8), QsciLexerTeX::Special);
-    lexer->setColor(QColor(100, 70, 160), QsciLexerTeX::Group);
-    lexer->setColor(QColor(20, 120, 70), QsciLexerTeX::Symbol);
-    lexer->setColor(QColor(34, 34, 34), QsciLexerTeX::Text);
-    editor_->setLexer(lexer);
+    editor_ = new stemtex::TexEditor(splitter);
+    editor_->setPlainText(defaultSnippet());
 
     auto *previewShell = new QWidget(splitter);
     auto *previewLayout = new QVBoxLayout(previewShell);
@@ -791,7 +763,7 @@ class MainWindow : public QMainWindow {
     autoRenderTimer_->setSingleShot(true);
     autoRenderTimer_->setInterval(250);
     connect(autoRenderTimer_, &QTimer::timeout, this, [this]() { renderSnippet(); });
-    connect(editor_, &QsciScintilla::textChanged, this, [this]() { scheduleAutoRender(); });
+    connect(editor_, &QPlainTextEdit::textChanged, this, [this]() { scheduleAutoRender(); });
 
     connect(widthSlider_, &QSlider::valueChanged, this, [this](int value) {
       QSignalBlocker blocker(widthSpin_);
@@ -1587,7 +1559,7 @@ class MainWindow : public QMainWindow {
       renderLuaSnippet(generation, requestId);
       return;
     }
-    QString snippet = editor_->text();
+    QString snippet = editor_->snippet();
     QString encoding = encodingCombo_->currentText();
     double width = widthSpin_->value();
     double fontSize = fontSizeSpin_->value();
@@ -1670,7 +1642,7 @@ class MainWindow : public QMainWindow {
   }
 
   void renderLuaSnippet(uint64_t generation, uint64_t requestId) {
-    const QByteArray snippet = editor_->text().toUtf8();
+    const QByteArray snippet = editor_->snippet().toUtf8();
     const double width = widthSpin_->value();
     const double fontSize = fontSizeSpin_->value();
     const bool svg = selectedOutputFormat() == STEMTEX_OUTPUT_SVG;
@@ -1879,7 +1851,7 @@ class MainWindow : public QMainWindow {
   std::atomic<bool> shuttingDown_{false};
   std::atomic<uint64_t> rendererGeneration_{0};
   std::shared_ptr<PreviewOutput> lastOutput_;
-  QsciScintilla *editor_ = nullptr;
+  stemtex::TexEditor *editor_ = nullptr;
   QSlider *widthSlider_ = nullptr;
   QDoubleSpinBox *widthSpin_ = nullptr;
   QDoubleSpinBox *fontSizeSpin_ = nullptr;

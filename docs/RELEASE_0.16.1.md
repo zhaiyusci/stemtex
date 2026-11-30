@@ -2,6 +2,8 @@
 
 ## Rendering and profiles
 
+- The snippet editor uses Qt's built-in editing widget with TeX syntax
+  highlighting and line numbers.
 - Editing a snippet invalidates the previous preview for saving, copying, and
   opening. Image exports use atomic replacement to protect existing files.
 - XeTeX rejects snippets that produce multiple pages or leave an open

@@ -83,6 +83,7 @@ if(STEMTEX_BUILD_GUI)
       PATTERN "qt.conf"
       PATTERN "CMakeFiles" EXCLUDE
       PATTERN "*_autogen" EXCLUDE
+      PATTERN "qscintilla2_qt6.dll" EXCLUDE
       PATTERN "stemtex-renderer.dll" EXCLUDE
       PATTERN "stemtex-renderer.lib" EXCLUDE
       PATTERN "stemtex-renderer.exp" EXCLUDE
