@@ -18,8 +18,8 @@ general document compiler or a TeX sandbox.
   shutdown from leaving an orphan `xetexdaemon`;
 - a native renderer DLL and SDK for embedding;
 - an optional Qt reference GUI that runs rendering off the UI thread and
-  discards superseded results as the user edits. It previews SVG, exports
-  PNG images, and opens PDF output in the system reader;
+  discards superseded results as the user edits. It previews PDF and SVG,
+  exports PNG images, and can open generated files in the system reader;
 - a Qt-free Profile Creator C ABI and a Qt reference application for composing
   independent text, math, and CJK font choices;
 - a CMake staging flow and an Inno Setup installer.

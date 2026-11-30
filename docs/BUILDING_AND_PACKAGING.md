@@ -7,6 +7,7 @@ generated-C XeTeX daemon or its static third-party dependencies.
 ## Prerequisites
 
 - Visual Studio 2022 with the x64 C++ toolchain;
+- Windows SDK with C++/WinRT headers for the GUI's PDF preview;
 - CMake 3.25 or newer for the checked-in presets;
 - Qt 6.11 or newer with `Core`, `Gui`, `Widgets`, `Svg`, and
   `LinguistTools`, including `qtbase_zh_CN.qm` for the Profile Creator;
@@ -22,7 +23,8 @@ Install the matching Visual C++ redistributable component in Visual Studio or
 set `STEMTEX_MSVC_CRT_DIR` to its x64 CRT DLL directory when configuring. The
 installer uses these app-local files. An SDK host should deploy the DLLs from
 `runtime/bin/sdk` beside its executable or load them through its SDK DLL search
-directory.
+directory. The GUI uses the Windows PDF API to rasterize PDF previews and Qt
+SVG to display SVG output.
 
 CMake install also consumes these prebuilt inputs by default:
 

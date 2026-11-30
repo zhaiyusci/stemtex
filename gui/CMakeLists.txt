@@ -74,6 +74,10 @@ if(MSVC)
 endif()
 add_dependencies(stemtex-luatex-recovery-smoke stemtex-luatex-profile-smoke-copy-profile)
 
+add_library(stemtex-windows-pdf-preview STATIC windows_pdf_preview.cpp windows_pdf_preview.h)
+target_compile_features(stemtex-windows-pdf-preview PRIVATE cxx_std_20)
+target_link_libraries(stemtex-windows-pdf-preview PRIVATE Qt6::Gui WindowsApp Windows.Data.Pdf d3d11)
+
 add_executable(stemtex-renderer-gui WIN32
   main.cpp
   tex_editor.h
@@ -81,7 +85,8 @@ add_executable(stemtex-renderer-gui WIN32
   stemtex-renderer-gui.rc
 )
 target_compile_features(stemtex-renderer-gui PRIVATE cxx_std_17)
-target_link_libraries(stemtex-renderer-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg stemtex-renderer stemtex-luatex-gui-backend)
+target_link_libraries(stemtex-renderer-gui PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg
+  stemtex-renderer stemtex-luatex-gui-backend stemtex-windows-pdf-preview)
 target_include_directories(stemtex-renderer-gui PRIVATE ../cpp-daemon)
 if(MSVC)
   target_compile_options(stemtex-renderer-gui PRIVATE /utf-8)

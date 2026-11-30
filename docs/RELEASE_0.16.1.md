@@ -10,8 +10,8 @@
   conditional, then recovers for the next request. Live preview reuses an
   incremental XDV snapshot and removes per-request scratch files.
 - SVG conversion reports when it cannot preserve an embedded graphic. Choose
-  PDF to keep the graphic and open the result in the system PDF reader. The
-  in-app preview uses SVG, with PNG export for preview images.
+  PDF to keep the graphic. The GUI previews PDF with the Windows PDF API and
+  can open the file in the system reader. Either preview can be exported as PNG.
 - Profile Creator checks that files were written before publishing a profile
   and restores draft font and package selections when they become available.
 
