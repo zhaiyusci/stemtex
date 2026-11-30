@@ -112,11 +112,13 @@ uses:
 texlive-xetex/src/web2c
 texlive-xetex/src/dvipdfm-x
 texlive-xetex/src/dvisvgm
-texlive-xetex/src/libpaper
 texlive-xetex/src/libs
 texlive-xetex/src/texk
 texlive-xetex/src/windows_mingw_wrapper
 ```
+
+The Windows PDF converter uses the built-in paper-size lookup in
+`src/dvipdfm-x/dpxconf.c`.
 
 `src/web2c` contains generated XeTeX C/C++ files, so the build skips the
 WEB/CWEB literate-programming conversion step.

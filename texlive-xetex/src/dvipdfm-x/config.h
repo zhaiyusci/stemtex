@@ -3,7 +3,6 @@
 #define DVIPDFMX_STANDALONE_CONFIG_H
 
 #define VERSION "20260330"
-#define HAVE_LIBPAPER 1
 #define HAVE_LIBPNG 1
 #define HAVE_PNG_H 1
 #define HAVE_ZLIB 1

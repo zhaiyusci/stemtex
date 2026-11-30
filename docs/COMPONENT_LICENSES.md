@@ -30,8 +30,8 @@ libraries, including the notices in source files patched by StemTeX.
 | Component | Licensing for the Windows build |
 | --- | --- |
 | XeTeX and Kpathsea | XeTeX core uses its X11-style license. Kpathsea and the Windows changes in its sources follow LGPL-2.1-or-later. The tracked generated C files are the input to the Windows engine build. The matching original WEB and change-file revisions still need to be identified. [XeTeX](../texlive-xetex/src/web2c/xetexdir/COPYING) · [Kpathsea](../texlive-xetex/src/texk/kpathsea/COPYING.LESSERv2) |
-| dvipdfmx | Core source and its modifications retain the upstream GPL-2.0-or-later terms. The Windows PDF converter also compiles in libpaper files with GPL-2.0-only terms, so GPLv2 is the compatible option for that DLL as built. [dvipdfmx](../texlive-xetex/src/dvipdfm-x/COPYING) · [libpaper source notice](../texlive-xetex/src/libpaper/lib/paper.c) |
-| dvisvgm | The modified SVG converter follows GPL-3.0-or-later. Keep the separate notices for included libraries and the embedded URW font data. [dvisvgm](../texlive-xetex/src/dvisvgm/COPYING) · [URW font license](https://github.com/ArtifexSoftware/mupdf/blob/1.28.5/resources/fonts/urw/OFL.txt) |
+| dvipdfmx | The converter and its modifications retain the upstream GPL-2.0-or-later terms. The Windows build uses dvipdfmx's built-in paper-size table. [dvipdfmx](../texlive-xetex/src/dvipdfm-x/COPYING) |
+| dvisvgm | The modified SVG converter follows GPL-3.0-or-later. Include the xxHash BSD-2-Clause copyright and license notice with the binary, along with the notices for the other included libraries and embedded URW font data. [dvisvgm](../texlive-xetex/src/dvisvgm/COPYING) · [xxHash notice](../texlive-xetex/src/dvisvgm/libs/xxHash/xxhash.h) · [URW font license](https://github.com/ArtifexSoftware/mupdf/blob/1.28.5/resources/fonts/urw/OFL.txt) |
 | PPLib | The release records the GPL-2.0-or-later classification used by Debian's `texlive-bin` for the matching parser source, with the author and provenance from the original Debian notice. [Debian copyright source](https://deb.debian.org/debian/pool/main/t/texlive-bin/texlive-bin_2026.20260303.78225+ds-5.debian.tar.xz) |
 | Qt libraries and plugins | The LGPLv3 distribution option for the linked Qt modules requires their own notices, matching library sources, and a means to replace the libraries. Provide source access under the distributor's control. Preserve the separate Qt PDF/PDFium and translation notices. [Qt open-source licensing FAQ](https://www.qt.io/faq/qt-open-source-licensing) |
 | TeX packages and fonts | Retain the terms of each package. For example, Latin Modern and Latin Modern Math use the GUST Font License, AMS Type 1 fonts use SIL OFL 1.1, and preview's corresponding source includes `preview.dtx`. [TeX Live copying conditions](https://sources.debian.org/src/texlive-base/2026.20260911-1/LICENSE.TL) |
@@ -40,9 +40,7 @@ To run the installed GUI with a modified, ABI-compatible Windows x64 Qt
 build, close both StemTeX GUI programs and replace the matching Qt DLLs and
 plugins under the installation's `gui` directory before restarting them.
 
-Review the distribution terms of the actual combination as well as its
-individual notices. The current renderer loads the two converter DLLs in the
-application process. The GPLv2-only libpaper code and the GPLv3-or-later SVG
-converter require a separate compatibility determination for that package.
-StemTeX's own application and SDK code have a separate licensing decision.
+The renderer loads both converter DLLs in the application process. Verify that
+the distribution terms for the combined application and SDK are compatible with
+the converters' licenses.
 [GNU license compatibility](https://www.gnu.org/licenses/license-compatibility.html)

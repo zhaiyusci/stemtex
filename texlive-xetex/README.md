@@ -75,7 +75,6 @@ The default destination is:
 src/web2c/                  Generated XeTeX C/C++ and support sources.
 src/dvipdfm-x/              xdvipdfmx C sources.
 src/dvisvgm/                dvisvgm source subset and MSVC daemon shim.
-src/libpaper/               Small libpaper source used by xdvipdfmx.
 src/libs/                   TeX Live library source snapshots needed here.
 src/texk/                   TeX Live texk source snapshots needed here.
 src/windows_mingw_wrapper/  Small calldll wrapper source.

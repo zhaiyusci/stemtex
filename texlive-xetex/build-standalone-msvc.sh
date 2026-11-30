@@ -230,10 +230,8 @@ echo "built: $out/xetexdaemon.dll"
 echo "built: $out/xetexdaemon.exe"
 
 dvipdfmx_src="$root/src/dvipdfm-x"
-libpaper_src="$root/src/libpaper/lib"
 
 need_file "$dvipdfmx_src/dvipdfmx.c"
-need_file "$libpaper_src/paper.c"
 
 dvipdfmx_sources=(
   agl.c
@@ -317,14 +315,13 @@ setlocal
 call "%VCVARS_WIN%" >nul || exit /b 1
 set SRC=%~1
 set OBJ=%~2
-cl /nologo /O2 /MT /utf-8 /wd4244 /wd4267 /wd4819 /wd4996 /DWIN32=1 /D_WIN32=1 /D__STDC__=1 /DHAVE_CONFIG_H=1 /DDVIPDFMX_STANDALONE_DLL=1 /DPAPERSIZE=\"a4\" /DPAPERSIZEVAR=\"PAPERSIZE\" /DNO_KPSE_DLL=1 /DXML_STATIC=1 /Dstrcasecmp=_stricmp /UZ_HAVE_UNISTD_H %DVIPDFMX_INCLUDE_FLAGS% /Fo"%OBJ%" /c "%SRC%"
+cl /nologo /O2 /MT /utf-8 /wd4244 /wd4267 /wd4819 /wd4996 /DWIN32=1 /D_WIN32=1 /D__STDC__=1 /DHAVE_CONFIG_H=1 /DDVIPDFMX_STANDALONE_DLL=1 /DNO_KPSE_DLL=1 /DXML_STATIC=1 /Dstrcasecmp=_stricmp /UZ_HAVE_UNISTD_H %DVIPDFMX_INCLUDE_FLAGS% /Fo"%OBJ%" /c "%SRC%"
 exit /b %ERRORLEVEL%
 EOF
 dvipdfmx_compile_script_win="$(cygpath -w "$dvipdfmx_compile_script")"
 
 dvipdfmx_include_dirs=(
   "$dvipdfmx_src"
-  "$libpaper_src"
   "$prebuilt/texk"
   "$prebuilt/include"
   "$prebuilt/include/libpng16"
@@ -337,30 +334,21 @@ dvipdfmx_include_flags_win="$(printf '%s ' "${dvipdfmx_include_flags[@]}")"
 
 compile_dvipdfmx_one() {
   local rel="$1"
-  local srcfile obj
-  case "$rel" in
-    libpaper/*)
-      srcfile="$libpaper_src/${rel#libpaper/}"
-      obj="$out/obj/${rel%.c}.obj"
-      ;;
-    *)
-      srcfile="$dvipdfmx_src/$rel"
-      obj="$out/obj/dvipdfm-x/${rel%.c}.obj"
-      ;;
-  esac
+  local srcfile="$dvipdfmx_src/$rel"
+  local obj="$out/obj/dvipdfm-x/${rel%.c}.obj"
   mkdir -p "$(dirname "$obj")"
   VCVARS_WIN="$vcvars_win" DVIPDFMX_INCLUDE_FLAGS="$dvipdfmx_include_flags_win" cmd.exe //D //S //C "$dvipdfmx_compile_script_win" "$(cygpath -w "$srcfile")" "$(cygpath -w "$obj")"
 }
 
 export -f compile_dvipdfmx_one
-export out dvipdfmx_src libpaper_src dvipdfmx_compile_script_win vcvars_win dvipdfmx_include_flags_win
+export out dvipdfmx_src dvipdfmx_compile_script_win vcvars_win dvipdfmx_include_flags_win
 for rel in "${dvipdfmx_sources[@]}"; do
   need_file "$dvipdfmx_src/$rel"
 done
-printf '%s\n' "${dvipdfmx_sources[@]}" libpaper/paper.c libpaper/dimen.c |
+printf '%s\n' "${dvipdfmx_sources[@]}" |
   xargs -n1 -P "$jobs" bash -c 'compile_dvipdfmx_one "$0"'
 
-dvipdfmx_objs="$(msys_to_win_list $(find "$out/obj/dvipdfm-x" -name '*.obj' | sort) "$out/obj/libpaper/paper.obj" "$out/obj/libpaper/dimen.obj")"
+dvipdfmx_objs="$(msys_to_win_list $(find "$out/obj/dvipdfm-x" -name '*.obj' | sort))"
 dvipdfmx_libs="$(msys_to_win_list "$prebuilt/lib/libpng16_static.lib" "$prebuilt/lib/pplib.lib" "$prebuilt/lib/kpathsea.lib" "$prebuilt/lib/zs.lib")"
 
 printf '%s\n' "/nologo /DLL /OUT:dvipdfmxdaemon.dll /IMPLIB:dvipdfmxdaemon.lib $dvipdfmx_objs ${kpse_objects_win[*]} $dvipdfmx_libs ws2_32.lib user32.lib advapi32.lib shell32.lib" >"$out/link-dvipdfmxdaemon.rsp"
