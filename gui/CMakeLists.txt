@@ -9,7 +9,8 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg LinguistTools)
 
 # The Lua GUI backend uses patched LuaHBTeX, its bundled profile data and the
 # same resident converter DLLs as XeTeX.
-add_library(stemtex-luatex-gui-backend STATIC luatex_backend.cpp luatex_backend.h)
+add_library(stemtex-luatex-gui-backend STATIC luatex_backend.cpp luatex_backend.h
+  ../cpp-daemon/stemtex_block_layout.cpp)
 target_compile_features(stemtex-luatex-gui-backend PUBLIC cxx_std_17)
 target_link_libraries(stemtex-luatex-gui-backend PUBLIC Qt6::Core)
 target_include_directories(stemtex-luatex-gui-backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

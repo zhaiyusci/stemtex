@@ -1,5 +1,6 @@
 #include "luatex_backend.h"
 #include "installed_engines.h"
+#include "../cpp-daemon/stemtex_block_layout.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -858,7 +859,7 @@ LuaRenderResult LuaBackend::render(const QByteArray &snippet, double widthPt, do
         QFile::remove(dvi);
       }
     });
-    writeFile(source, snippet + '\n');
+    writeFile(source, QByteArray::fromStdString(prepare_block_source(snippet.toStdString())));
     const QByteArray input = QByteArray::number(widthPt, 'f', 4) + "pt\n" +
                              QByteArray::number(fontSizePt, 'f', 4) + "pt\n./" + stem.toUtf8() + ".tex\n";
     if (slot.process->write(input) != input.size()) fail("Cannot send the snippet to LuaHBTeX.");

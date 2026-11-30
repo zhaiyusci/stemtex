@@ -359,6 +359,23 @@ int main(int argc, char **argv) {
             QStringLiteral("Repeated SVG conversion did not advance in the same worker"));
     previousPage = hotSvg.pageNumber;
 
+    for (bool svg : {false, true}) {
+      auto lastLinePageHeight = [&](const char *label, const char *lastLine) {
+        const auto line = render(label, QByteArray("First line.\\par\n") + lastLine,
+                                 232.3, 10.0, svg, QString::fromLatin1(lastLine));
+        require(line.workerPid == initialPid && line.pageNumber == previousPage + 1,
+                QStringLiteral("Last-line geometry check disrupted the live worker"));
+        previousPage = line.pageNumber;
+        return requests.last().toObject().value("inspection").toObject()
+            .value(svg ? "viewBoxHeight" : "heightPt").toDouble();
+      };
+      const double withoutDescenders = lastLinePageHeight(svg ? "what-svg" : "what-pdf", "What");
+      const double withDescenders = lastLinePageHeight(svg ? "whatgyp-svg" : "whatgyp-pdf", "Whatgyp");
+      require(withoutDescenders > 0 && std::abs(withoutDescenders - withDescenders) < 0.03,
+              QStringLiteral("%1 last line changed page height from %2 to %3 pt when adding descenders")
+                  .arg(svg ? "SVG" : "PDF").arg(withoutDescenders).arg(withDescenders));
+    }
+
     // Many overlapping boxes keep the visual page small while forcing the
     // native snapshot parser past the engine's 16 KB DVI buffer boundary.
     QByteArray largeSnippet("PDFBOUNDARY.\\par\\leavevmode\n");
