@@ -1,0 +1,23 @@
+# StemTeX 0.16.1 hotfix
+
+## Rendering and profiles
+
+- Editing a snippet invalidates the previous preview for saving, copying, and
+  opening. Image exports use atomic replacement to protect existing files.
+- XeTeX rejects snippets that produce multiple pages or leave an open
+  conditional, then recovers for the next request. Live preview reuses an
+  incremental XDV snapshot and removes per-request scratch files.
+- SVG conversion reports when it cannot preserve an embedded graphic. Choose
+  PDF to keep the graphic.
+- Profile Creator checks that files were written before publishing a profile
+  and restores draft font and package selections when they become available.
+
+## Windows installation
+
+- The installer includes the Visual C++ runtime and Qt JPEG codec. Changing
+  components on upgrade removes launchers for deselected applications.
+- The bundled engines support installation and user paths containing Unicode
+  on Windows versions that support UTF-8 active code pages.
+- The XeTeX renderer SDK allows one active renderer per host process.
+  Third-party hosts should use runtime and TeX tree paths representable in the
+  host's active code page.
