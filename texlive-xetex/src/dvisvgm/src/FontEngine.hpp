@@ -84,6 +84,7 @@ class FontEngine {
 		FT_Face _currentFace = nullptr;
 		FT_Library _library = nullptr;
 		const Font *_currentFont = nullptr;
+		std::vector<FT_Byte> _fontFileBytes;
 };
 
 #endif

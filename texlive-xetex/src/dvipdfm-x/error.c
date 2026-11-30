@@ -48,12 +48,14 @@ int     dpx_exit_active = 0;
 int     dpx_exit_code   = 0;
 static int dpx_recoverable_flags = 0;
 static char dpx_recoverable_message[512] = {0};
+static char dpx_fatal_message[512] = {0};
 
 void
 dpx_clear_recoverable_issues (void)
 {
   dpx_recoverable_flags = 0;
   dpx_recoverable_message[0] = '\0';
+  dpx_fatal_message[0] = '\0';
 }
 
 void
@@ -82,6 +84,12 @@ const char *
 dpx_recoverable_issue_message (void)
 {
   return dpx_recoverable_message;
+}
+
+const char *
+dpx_last_issue_message (void)
+{
+  return dpx_fatal_message[0] ? dpx_fatal_message : dpx_recoverable_message;
 }
 
 void
@@ -171,6 +179,11 @@ void
 ERROR (const char *fmt, ...)
 {
   va_list argp;
+
+  va_start(argp, fmt);
+  vsnprintf(dpx_fatal_message, sizeof(dpx_fatal_message), fmt, argp);
+  va_end(argp);
+  dpx_fatal_message[sizeof(dpx_fatal_message) - 1] = '\0';
 
   if (really_quiet < 3) {
     if (WANT_NEWLINE())

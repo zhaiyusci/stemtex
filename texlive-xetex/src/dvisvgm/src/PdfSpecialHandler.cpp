@@ -80,8 +80,14 @@ bool PdfSpecialHandler::process (const string&, istream &is, SpecialActions &act
 		{"mapline",  nullptr}
 	};
 	auto it = commands.find(cmdstr);
-	if (it == commands.end())
+	if (it == commands.end()) {
+		if (_rejectUnsupportedImages && (cmdstr == "image" || cmdstr == "img" ||
+		    cmdstr == "epdf" || cmdstr == "uxobj")) {
+			throw MessageException("SVG cannot include this image or PDF object (pdf:"+cmdstr+
+				"). Render the snippet as PDF to keep the graphic.");
+		}
 		_ignoreCount++;
+	}
 	else if (it->second)
 		(this->*it->second)(ir, actions);
 	return true;

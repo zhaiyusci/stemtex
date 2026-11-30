@@ -52,9 +52,8 @@ tracked here as TODO:
   later successful pages.
 - Cancellation kills the active worker and makes that active render fail with
   `STEMTEX_ERROR_CANCELLED`; queued work continues after failover/rebuild.
-- Default request and `xdvipdfmx` timeouts are both 90000 ms. SVG conversion is
-  currently covered by the render request path and reports `dvisvgmMs` in the
-  summary.
+- The default TeX worker timeout is 90000 ms. Resident converters run
+  synchronously and report their duration in the render summary.
 
 ## Remaining Product Work
 

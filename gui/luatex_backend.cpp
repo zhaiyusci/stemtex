@@ -14,8 +14,10 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QUuid>
 
 #include <atomic>
@@ -444,12 +446,16 @@ struct LuaBackend::Impl {
 
   ~Impl() {
     stopAllWorkers();
+    converters.reset();
+    converterScratch.reset();
+    if (!config.recordInputs && !sessionRoot.isEmpty()) QDir().rmdir(sessionRoot);
     if (job) CloseHandle(job);
   }
 
   struct WorkerSlot {
     std::unique_ptr<QProcess> process;
-    QString workRoot, lastSnapshotPath;
+    std::unique_ptr<QTemporaryDir> scratch;
+    QString workRoot, outputPrefix, lastSnapshotPath;
     QByteArray pending, transcript;
     int request = 0, pageCount = 0, generation = 0, artifactSequence = 0;
     int baselinePageCount = 0;
@@ -463,6 +469,7 @@ struct LuaBackend::Impl {
   WorkerSlot workers[2];
   int activeWorker = 0;
   bool outputSpecificWorkers = false;
+  std::unique_ptr<QTemporaryDir> converterScratch;
   std::unique_ptr<HotConverters> converters;
   HANDLE job = nullptr;
   std::atomic<bool> cancelled{false};
@@ -549,12 +556,13 @@ struct LuaBackend::Impl {
         slot.process->kill();
         slot.process->waitForFinished(5000);
       }
-      if (!slot.workRoot.isEmpty()) {
+      if (config.recordInputs && !slot.workRoot.isEmpty()) {
         QFile log(pathIn(slot.workRoot, "host-transcript.log"));
         if (log.open(QIODevice::WriteOnly)) log.write(slot.transcript + slot.process->readAll());
       }
       slot.process.reset();
     }
+    slot.scratch.reset();
   }
 
   void stopWorker() { stopWorker(currentWorker()); }
@@ -620,8 +628,16 @@ struct LuaBackend::Impl {
     const QString directory = outputSpecificWorkers
         ? QString("worker-%1-%2").arg(activeWorker == 1 ? "svg" : "pdf").arg(++slot.generation)
         : QString("worker-%1").arg(++slot.generation);
-    slot.workRoot = pathIn(sessionRoot, directory);
-    if (!QDir().mkpath(slot.workRoot)) fail("Cannot create the LuaHBTeX worker directory.");
+    if (config.recordInputs) {
+      slot.workRoot = pathIn(sessionRoot, directory);
+      if (!QDir().mkpath(slot.workRoot)) fail("Cannot create the LuaHBTeX worker directory.");
+      slot.outputPrefix = pathIn(slot.workRoot, "request-");
+    } else {
+      slot.scratch = std::make_unique<QTemporaryDir>(pathIn(sessionRoot, directory + "-XXXXXX"));
+      if (!slot.scratch->isValid()) fail("Cannot create the LuaHBTeX worker directory.");
+      slot.workRoot = slot.scratch->path();
+      slot.outputPrefix = pathIn(sessionRoot, directory + "-request-");
+    }
     // Use a literal local filename: TeX tokenizes '%' and braces before
     // detokenize can protect them in a user-selected profile directory.
     writeFile(pathIn(slot.workRoot, "profile-preamble.tex"), readFile(pathIn(config.profileRoot, "preamble.tex")));
@@ -743,17 +759,30 @@ struct LuaBackend::Impl {
       if (lockTimer.elapsed() > qMax(config.timeoutMs, 180000)) fail("Timed out waiting for another LuaHBTeX format build.");
     }
     if (!QFileInfo::exists(formatFile) || QFileInfo(formatFile).size() == 0) {
+      QString formatWorkRoot = sessionRoot;
+      std::unique_ptr<QTemporaryDir> scratch;
+      if (!config.recordInputs) {
+        scratch = std::make_unique<QTemporaryDir>(pathIn(sessionRoot, "format-XXXXXX"));
+        if (!scratch->isValid()) fail("Cannot create the LuaHBTeX format build directory.");
+        formatWorkRoot = scratch->path();
+      }
       QStringList arguments{"--ini", "--interaction=nonstopmode", "--halt-on-error", "--no-shell-escape", "--progname=lualatex",
-                            "--jobname=lualatex", "--output-directory=" + sessionRoot, "lualatex.ini"};
+                            "--jobname=lualatex", "--output-directory=" + formatWorkRoot, "lualatex.ini"};
       if (config.recordInputs) arguments.prepend("--recorder");
-      const QByteArray log = run(config.enginePath, arguments, sessionRoot, qMax(config.timeoutMs, 180000));
-      writeFile(pathIn(sessionRoot, "format-build.log"), log);
-      writeFile(formatFile, readFile(pathIn(sessionRoot, "lualatex.fmt")));
+      const QByteArray log = run(config.enginePath, arguments, formatWorkRoot, qMax(config.timeoutMs, 180000));
+      if (config.recordInputs) writeFile(pathIn(formatWorkRoot, "format-build.log"), log);
+      writeFile(formatFile, readFile(pathIn(formatWorkRoot, "lualatex.fmt")));
     }
     lock.unlock();
     report("Starting the resident PDF and SVG converters");
     converters = std::make_unique<HotConverters>();
-    converters->initialize(config, cacheRoot, sessionRoot, bundledOverrides);
+    QString converterWorkRoot = sessionRoot;
+    if (!config.recordInputs) {
+      converterScratch = std::make_unique<QTemporaryDir>(pathIn(sessionRoot, "converters-XXXXXX"));
+      if (!converterScratch->isValid()) fail("Cannot create the converter work directory.");
+      converterWorkRoot = converterScratch->path();
+    }
+    converters->initialize(config, cacheRoot, converterWorkRoot, bundledOverrides);
     report("Loading the LuaHBTeX profile and waiting for the first request");
     activateWorker(false);
     startWorker();
@@ -803,7 +832,7 @@ LuaRenderResult LuaBackend::render(const QByteArray &snippet, double widthPt, do
     // Parsing cumulative DVI is deliberately simple in this experimental
     // adapter. Rotate before it becomes expensive, and stay well below the
     // 16-bit page count and 31-bit file offsets of standard DVI.
-    if (!impl_->isReady.load() || slot.pageCount >= 2000 ||
+    if (!impl_->isReady.load() || slot.artifactSequence >= 2000 ||
         QFileInfo(pathIn(slot.workRoot, "worker.dvi")).size() >= 32 * 1024 * 1024)
       impl_->startWorker();
     failureStage = "typeset";
@@ -813,7 +842,15 @@ LuaRenderResult LuaBackend::render(const QByteArray &snippet, double widthPt, do
     // Checkpoint restore rewinds the TeX protocol counter, but published
     // output paths must stay immutable while the GUI may still display them.
     const QString stem = QString("request-%1").arg(++slot.artifactSequence);
-    writeFile(pathIn(slot.workRoot, stem + ".tex"), snippet + '\n');
+    const QString source = pathIn(slot.workRoot, stem + ".tex");
+    const QString dvi = pathIn(slot.workRoot, stem + ".dvi");
+    const auto discardScratch = qScopeGuard([&] {
+      if (!impl_->config.recordInputs) {
+        QFile::remove(source);
+        QFile::remove(dvi);
+      }
+    });
+    writeFile(source, snippet + '\n');
     const QByteArray input = QByteArray::number(widthPt, 'f', 4) + "pt\n" +
                              QByteArray::number(fontSizePt, 'f', 4) + "pt\n./" + stem.toUtf8() + ".tex\n";
     if (slot.process->write(input) != input.size()) fail("Cannot send the snippet to LuaHBTeX.");
@@ -827,19 +864,22 @@ LuaRenderResult LuaBackend::render(const QByteArray &snippet, double widthPt, do
     slot.pageCount = snapshot.pages;
     result.pageNumber = snapshot.pages;
     result.workerPid = impl_->pid.load();
-    const QString dvi = pathIn(slot.workRoot, stem + ".dvi");
     writeFile(dvi, snapshot.finalized);
-    if (!slot.lastSnapshotPath.isEmpty()) QFile::remove(slot.lastSnapshotPath);
-    slot.lastSnapshotPath = dvi;
+    if (impl_->config.recordInputs) {
+      if (!slot.lastSnapshotPath.isEmpty()) QFile::remove(slot.lastSnapshotPath);
+      slot.lastSnapshotPath = dvi;
+    }
     const qint64 convertStart = elapsed.elapsed();
     const qint64 finalizeDviMs = convertStart - typesetMs;
     typesetting = false;
     failureStage = "conversion";
-    result.outputPath = pathIn(slot.workRoot, stem + (svg ? ".svg" : ".pdf"));
+    result.outputPath = slot.outputPrefix + QString::number(slot.artifactSequence) + (svg ? ".svg" : ".pdf");
     impl_->checkCancelled();
     ConverterModule::Result converted;
     {
-      const QMap<QString, QString> trace{{"STEMTEX_XDVIPDFMX_TRACE", pathIn(slot.workRoot, stem + ".xdvipdfmx-trace.log")}};
+      QMap<QString, QString> trace;
+      if (impl_->config.recordInputs && !svg)
+        trace.insert("STEMTEX_XDVIPDFMX_TRACE", pathIn(slot.workRoot, stem + ".xdvipdfmx-trace.log"));
       ConverterEnvironment traceEnvironment(trace);
       converted = svg ? impl_->converters->svg.convert(dvi, result.outputPath, snapshot.pages)
                       : impl_->converters->pdf.convert(dvi, result.outputPath, snapshot.pages);
@@ -849,9 +889,10 @@ LuaRenderResult LuaBackend::render(const QByteArray &snippet, double widthPt, do
     impl_->checkCancelled();
     const qint64 endMs = elapsed.elapsed();
     const qint64 convertMs = endMs - convertStart;
-    writeFile(pathIn(slot.workRoot, stem + ".converter.log"),
-              QString("mode=daemon-dll\nreturnCode=%1\nissueFlags=%2\n%3\n")
-                  .arg(converted.code).arg(converted.issueFlags).arg(converted.message).toUtf8());
+    if (impl_->config.recordInputs)
+      writeFile(pathIn(slot.workRoot, stem + ".converter.log"),
+                QString("mode=daemon-dll\nreturnCode=%1\nissueFlags=%2\n%3\n")
+                    .arg(converted.code).arg(converted.issueFlags).arg(converted.message).toUtf8());
     if (QFileInfo(result.outputPath).size() <= 0) fail("The DVI converter did not write a nonempty output file.");
     result.issueFlags = converted.issueFlags;
     result.recoverable = converted.code == 2 || converted.issueFlags != 0;
@@ -881,6 +922,10 @@ LuaRenderResult LuaBackend::render(const QByteArray &snippet, double widthPt, do
     result.summary = QString::fromUtf8(QJsonDocument(summary).toJson(QJsonDocument::Compact));
     result.ok = true;
   } catch (const std::exception &e) {
+    if (!result.outputPath.isEmpty()) {
+      QFile::remove(result.outputPath);
+      result.outputPath.clear();
+    }
     const auto &failedSlot = impl_->currentWorker();
     const qint64 failureDetectedMs = workerOperationStarted && failedSlot.failureDetectedMs >= 0
         ? failedSlot.failureDetectedMs : elapsed.elapsed();

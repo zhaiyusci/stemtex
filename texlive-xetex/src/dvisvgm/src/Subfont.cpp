@@ -20,6 +20,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -42,7 +43,7 @@ static bool scan_line (const char *line, int lineno, vector<uint16_t> &mapping, 
  *  @param[in] fpath path to corresponding .sfd file*/
 SubfontDefinition::SubfontDefinition (string name, const char *fpath) : _sfname(std::move(name)) {
 	// read all subfont IDs from the .sfd file but skip the mapping data
-	ifstream is(fpath);
+	ifstream is(std::filesystem::u8path(fpath));
 	while (is) {
 		if (is.peek() == '#')                            // comment line?
 			is.ignore(numeric_limits<int>::max(), '\n');  // => skip it
@@ -123,7 +124,7 @@ bool Subfont::read () {
 	if (!_mapping.empty())  // if there's already a mapping assigned, we're finished here
 		return true;
 	if (const char *p = _sfd.path()) {
-		ifstream is(p);
+		ifstream is(std::filesystem::u8path(p));
 		if (!is)
 			return false;
 		int lineno=1;

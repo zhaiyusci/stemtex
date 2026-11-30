@@ -252,10 +252,18 @@ int main(int argc, char **argv) {
   stemtex_renderer_free_string(runtime_version);
 
   if (case_name == "--lifecycle-stress") {
+    char *second_error = nullptr;
+    StemTeXErrorCode second_code = STEMTEX_OK;
+    StemTeXRenderer *second = stemtex_renderer_create(&cfg, &second_code, &second_error);
+    bool ownership_ok = !second && second_code == STEMTEX_ERROR_WORKER_BUSY;
+    std::printf("secondRendererRejected=%d code=%d error=%s\n", ownership_ok ? 1 : 0, (int)second_code,
+                second_error ? second_error : "");
+    if (second) stemtex_renderer_destroy(second);
+    stemtex_renderer_free_string(second_error);
     stemtex_renderer_destroy(renderer);
     renderer = nullptr;
     const char *probe = "Lifecycle probe: $E=mc^2$ \\[\\int_0^1 x^2\\,dx=\\frac13\\]";
-    int failures = 0;
+    int failures = ownership_ok ? 0 : 1;
     for (int i = 0; i < runs; ++i) {
       error = nullptr;
       long long loop_create_start = now_ms();
@@ -337,6 +345,7 @@ int main(int argc, char **argv) {
     struct BadCase {
       const char *name;
       const char *snippet;
+      bool expect_same_worker = true;
     };
     struct FormatCase {
       StemTeXOutputFormat format;
@@ -359,6 +368,9 @@ int main(int argc, char **argv) {
         {"mismatched-list-end", "\\begin{enumerate}\\item one\\end{itemize}"},
         {"open-textbf", "This is \\textbf{unfinished"},
         {"input-missing-file", "\\input{definitely-not-existing-file}"},
+        {"unclosed-conditional", "\\iftrue Unclosed conditional"},
+        {"multiple-pages", "\\csname tex_shipout:D\\endcsname\\hbox{Extra page} Preview page", false},
+        {"page-before-error", "\\csname tex_shipout:D\\endcsname\\hbox{Extra page}\\notacommand", false},
     };
     const std::vector<FormatCase> formats = {
         {STEMTEX_OUTPUT_PDF, "pdf"},
@@ -376,13 +388,12 @@ int main(int argc, char **argv) {
         int bad_ok = stemtex_renderer_render_output(renderer, bad_case.snippet, width_pt, fmt.format, &bad_result,
                                                     &error_code, &error);
         long long bad_end = now_ms();
-        bool bad_expected = !bad_ok && error_code == STEMTEX_ERROR_TEX_SNIPPET;
+        bool bad_expected = !bad_ok && error_code == STEMTEX_ERROR_TEX_SNIPPET && !bad_result.output_path_utf8;
         std::printf("badOutput format=%s case=%s badOk=%d code=%d ms=%lld\n", fmt.name, bad_case.name, bad_ok,
                     (int)error_code, bad_end - bad_start);
         if (bad_ok) {
           std::printf("badOutput format=%s case=%s unexpectedOutput=%s\n", fmt.name, bad_case.name,
                       bad_result.output_path_utf8 ? bad_result.output_path_utf8 : "");
-          stemtex_renderer_free_output_result(&bad_result);
         } else {
           if (error) {
             std::string err(error);
@@ -393,6 +404,7 @@ int main(int argc, char **argv) {
           stemtex_renderer_free_string(error);
           error = nullptr;
         }
+        stemtex_renderer_free_output_result(&bad_result);
 
         StemTeXEngineSnapshot after_bad = get_snapshot(renderer);
         bool worker_kept = after_bad.status == STEMTEX_STATUS_READY && after_bad.primary_ready &&
@@ -403,7 +415,13 @@ int main(int argc, char **argv) {
         int good_ok = stemtex_renderer_render_output(renderer, good, width_pt, fmt.format, &good_result, &error_code,
                                                      &error);
         long long good_end = now_ms();
+        bool recovery_file_written = false;
         if (good_ok) {
+          if (good_result.output_path_utf8) {
+            std::error_code file_error;
+            auto size = fs::file_size(fs::u8path(good_result.output_path_utf8), file_error);
+            recovery_file_written = !file_error && size > 0;
+          }
           std::printf("badOutput format=%s case=%s recoveryOk=1 ms=%lld output=%s\n", fmt.name, bad_case.name,
                       good_end - good_start, good_result.output_path_utf8 ? good_result.output_path_utf8 : "");
           stemtex_renderer_free_output_result(&good_result);
@@ -416,11 +434,12 @@ int main(int argc, char **argv) {
 
         StemTeXEngineSnapshot after_good = get_snapshot(renderer);
         bool recovery_ready = after_good.status == STEMTEX_STATUS_READY && after_good.primary_ready;
-        if (bad_expected && worker_kept && good_ok && recovery_ready) {
+        if (bad_expected && (!bad_case.expect_same_worker || worker_kept) && recovery_file_written && recovery_ready) {
           passed += 1;
         } else {
           failed += 1;
         }
+        if (!bad_case.expect_same_worker) wait_for_spares(renderer, 30);
       }
     }
     char *tail = stemtex_renderer_get_log_tail(renderer, 4096);

@@ -19,6 +19,7 @@
 *************************************************************************/
 
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include "algorithm.hpp"
@@ -37,7 +38,7 @@ using namespace std;
  *  @return CMap object representing the read data, or 0 if file could not be read */
 unique_ptr<CMap> CMapReader::read (const string &fname) {
 	if (const char *path = FileFinder::instance().lookup(fname, "cmap", false)) {
-		ifstream ifs(path);
+		ifstream ifs(std::filesystem::u8path(path));
 		if (ifs)
 			return read(ifs, fname);
 	}

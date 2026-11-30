@@ -60,7 +60,7 @@ class SVGOutput : public SVGOutputBase {
 		SVGOutput (const std::string &base, std::string pattern, int zipLevel);
 		std::ostream& getPageStream (int page, int numPages, const HashTriple &hash=HashTriple()) const override;
 		FilePath filepath (int page, int numPages, const HashTriple &hash=HashTriple()) const override;
-		void finish () override {_osptr.reset();}
+		void finish () override;
 		bool ignoresHashes () const override;
 		void setFileNumbers (int fileNumber, int fileCount) {_fileNumber = fileNumber; _fileCount = fileCount;}
 

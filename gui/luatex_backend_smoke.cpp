@@ -372,9 +372,10 @@ int main(int argc, char **argv) {
                                  QStringLiteral("PDFBOUNDARY"), QStringLiteral("PDFOMEGA"));
     require(boundary.workerPid == initialPid && boundary.pageNumber == previousPage + 1,
             QStringLiteral("Large request did not advance one page in the same live worker"));
-    QFileInfo boundaryDvi(boundary.outputPath.left(boundary.outputPath.size() - 4) + ".dvi");
-    require(boundaryDvi.size() > 16384, QStringLiteral("Boundary case did not exceed the DVI buffer size"));
-    report.insert("boundaryDviBytes", boundaryDvi.size());
+    const auto boundaryMetrics = inspectMetrics(boundary, false, 300.0, 9.0);
+    const auto boundaryDviBytes = boundaryMetrics.value("finalDviBytes").toInteger();
+    require(boundaryDviBytes > 16384, QStringLiteral("Boundary case did not exceed the DVI buffer size"));
+    report.insert("boundaryDviBytes", boundaryDviBytes);
     previousPage = boundary.pageNumber;
 
     for (bool svg : {false, true}) {
@@ -487,6 +488,10 @@ int main(int argc, char **argv) {
     out << "cancel: returned in " << cancelTimer.elapsed() << " ms\n";
     backend.reset();
     workers.verifyStopped();
+    const QDir publishedDirectory = QFileInfo(first.outputPath).dir();
+    require(QFileInfo(first.outputPath).isFile() &&
+                publishedDirectory.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
+            QStringLiteral("LuaHBTeX must keep published results and clean up its worker directories"));
     originalEnvironment.verifyRestored("LuaHBTeX destruction");
     require(GetModuleHandleW(L"dvipdfmxdaemon.dll") == nullptr &&
                 GetModuleHandleW(L"dvisvgmdaemon.dll") == nullptr,

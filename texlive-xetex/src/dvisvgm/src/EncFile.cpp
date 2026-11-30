@@ -18,6 +18,7 @@
 ** along with this program; if not, see <http://www.gnu.org/licenses/>. **
 *************************************************************************/
 
+#include <filesystem>
 #include <fstream>
 #include "Font.hpp"
 #include "EncFile.hpp"
@@ -47,7 +48,7 @@ const char* EncFile::path () const {
  *  The file contents must be a valid PostScript vector with 256 entries. */
 void EncFile::read () {
 	if (const char *p = path()) {
-		ifstream ifs(p);
+		ifstream ifs(std::filesystem::u8path(p));
 		read(ifs);
 	}
 	else

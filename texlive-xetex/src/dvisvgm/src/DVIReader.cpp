@@ -18,6 +18,7 @@
 ** along with this program; if not, see <http://www.gnu.org/licenses/>. **
 *************************************************************************/
 
+#include <filesystem>
 #include <numeric>
 #include <sstream>
 #include <vectorstream.hpp>
@@ -495,13 +496,15 @@ const Font* DVIReader::defineFont (uint32_t fontnum, const string &name, uint32_
 			int id = fm.registerFont(fontnum, name, cs, dsize, ssize);
 			font = fm.getFontById(id);
 			if (auto vf = font_cast<VirtualFont*>(font)) {
-				// read vf file, register its font and character definitions
-				fm.enterVF(vf);
-				ifstream ifs(vf->path(), ios::binary);
-				VFReader vfReader(ifs);
-				vfReader.replaceActions(this);
-				vfReader.executeAll();
-				fm.leaveVF();
+				if (const char *path = vf->path()) {
+					// Read the virtual font's font and character definitions.
+					ifstream ifs(std::filesystem::u8path(path), ios::binary);
+					fm.enterVF(vf);
+					VFReader vfReader(ifs);
+					vfReader.replaceActions(this);
+					vfReader.executeAll();
+					fm.leaveVF();
+				}
 			}
 		}
 	}

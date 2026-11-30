@@ -26,11 +26,13 @@
 #include <QPdfDocument>
 #include <QProcess>
 #include <QImage>
+#include <QImageWriter>
 #include <QPainter>
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QComboBox>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -48,6 +50,9 @@
 #include <QVector>
 #include <QWidget>
 
+#ifndef QSCINTILLA_DLL
+#define QSCINTILLA_DLL
+#endif
 #include <Qsci/qscilexertex.h>
 #include <Qsci/qsciscintilla.h>
 
@@ -60,6 +65,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -267,24 +273,26 @@ QString oneLineJsonMetric(const QString &summaryJson) {
       .arg(typesetLabel);
 }
 
-QByteArray encodeWithCodePage(const QString &text, UINT codePage) {
+std::optional<QByteArray> encodeWithCodePage(const QString &text, UINT codePage) {
   std::wstring wide = text.toStdWString();
   if (wide.empty()) return QByteArray();
-  int size = WideCharToMultiByte(codePage, 0, wide.data(), (int)wide.size(), nullptr, 0, nullptr, nullptr);
-  if (size <= 0) return text.toUtf8();
-  std::vector<char> bytes((size_t)size);
-  WideCharToMultiByte(codePage, 0, wide.data(), (int)wide.size(), bytes.data(), size, nullptr, nullptr);
-  return QByteArray(bytes.data(), size);
+  BOOL usedDefault = FALSE;
+  const int length = static_cast<int>(wide.size());
+  const int size = WideCharToMultiByte(codePage, WC_NO_BEST_FIT_CHARS, wide.data(), length,
+                                       nullptr, 0, nullptr, &usedDefault);
+  if (size <= 0 || usedDefault) return std::nullopt;
+  QByteArray bytes(size, Qt::Uninitialized);
+  const int written = WideCharToMultiByte(codePage, WC_NO_BEST_FIT_CHARS, wide.data(), length,
+                                          bytes.data(), size, nullptr, &usedDefault);
+  if (written != size || usedDefault) return std::nullopt;
+  return bytes;
 }
 
-QByteArray encodeSnippetForTeX(const QString &text, const QString &encoding) {
-  if (encoding == "GBK") {
-    return QByteArray("\\XeTeXinputencoding \"GBK\"\n") + encodeWithCodePage(text, 936);
-  }
-  if (encoding == "Big5") {
-    return QByteArray("\\XeTeXinputencoding \"Big5\"\n") + encodeWithCodePage(text, 950);
-  }
-  return text.toUtf8();
+std::optional<QByteArray> encodeSnippetForTeX(const QString &text, const QString &encoding) {
+  if (encoding != "GBK" && encoding != "Big5") return text.toUtf8();
+  auto encoded = encodeWithCodePage(text, encoding == "GBK" ? 936 : 950);
+  if (!encoded) return std::nullopt;
+  return QByteArray("\\XeTeXinputencoding \"") + encoding.toLatin1() + "\"\n" + *encoded;
 }
 
 struct CroppedPreview {
@@ -732,7 +740,6 @@ class MainWindow : public QMainWindow {
     lexer->setColor(QColor(20, 120, 70), QsciLexerTeX::Symbol);
     lexer->setColor(QColor(34, 34, 34), QsciLexerTeX::Text);
     editor_->setLexer(lexer);
-    observedEditorText_ = editor_->text();
 
     auto *previewShell = new QWidget(splitter);
     auto *previewLayout = new QVBoxLayout(previewShell);
@@ -780,19 +787,11 @@ class MainWindow : public QMainWindow {
     enginePollTimer_ = new QTimer(this);
     enginePollTimer_->setInterval(500);
     connect(enginePollTimer_, &QTimer::timeout, this, [this]() { refreshEngineStatus(); });
-    editorPollTimer_ = new QTimer(this);
-    editorPollTimer_->setInterval(200);
-    connect(editorPollTimer_, &QTimer::timeout, this, [this]() {
-      if (!editor_) return;
-      QString current = editor_->text();
-      if (current == observedEditorText_) return;
-      observedEditorText_ = current;
-      scheduleAutoRender();
-    });
     autoRenderTimer_ = new QTimer(this);
     autoRenderTimer_->setSingleShot(true);
     autoRenderTimer_->setInterval(250);
     connect(autoRenderTimer_, &QTimer::timeout, this, [this]() { renderSnippet(); });
+    connect(editor_, &QsciScintilla::textChanged, this, [this]() { scheduleAutoRender(); });
 
     connect(widthSlider_, &QSlider::valueChanged, this, [this](int value) {
       QSignalBlocker blocker(widthSpin_);
@@ -810,10 +809,7 @@ class MainWindow : public QMainWindow {
     connect(dpiSpin_, &QSpinBox::valueChanged, this, [this](int) { rerenderLastPreview(); });
     connect(paddingSpin_, &QDoubleSpinBox::valueChanged, this, [this](double) { rerenderLastPreview(); });
     connect(encodingCombo_, &QComboBox::currentTextChanged, this, [this](const QString &) { scheduleAutoRender(); });
-    connect(outputCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
-      updateOpenButtonText();
-      scheduleAutoRender();
-    });
+    connect(outputCombo_, &QComboBox::currentIndexChanged, this, [this](int) { scheduleAutoRender(); });
     connect(texmfButton_, &QPushButton::clicked, this, [this]() { chooseTexmfRoot(); });
     connect(engineCombo_, &QComboBox::currentIndexChanged, this, [this](int) { switchEngine(); });
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this](int) { switchProfile(); });
@@ -826,13 +822,17 @@ class MainWindow : public QMainWindow {
     connect(copyImageButton_, &QPushButton::clicked, this, [this]() { copyPreviewImage(); });
     connect(saveImageButton_, &QPushButton::clicked, this, [this]() { savePreviewImage(); });
     connect(openButton_, &QPushButton::clicked, this, [this]() {
-      if (!lastOutputPath_.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(lastOutputPath_));
+      if (!hasCurrentOutput()) return;
+      const auto output = lastOutput_;
+      if (QDesktopServices::openUrl(QUrl::fromLocalFile(output->path)))
+        output->opened = true;
+      else
+        statusBar()->showMessage(QStringLiteral("无法打开当前排版结果。"), 5000);
     });
 
     updateEngineStatus(false, spareReady_, spareTarget_);
     setUiReady(true);
     updatePreviewMinimumWidth(widthSpin_->value());
-    editorPollTimer_->start();
     startBackgroundWorker();
     initializeRenderer(true);
   }
@@ -844,6 +844,21 @@ class MainWindow : public QMainWindow {
   }
 
  private:
+  struct PreviewOutput {
+    PreviewOutput(QString path, QString format, uint64_t requestId)
+        : path(std::move(path)), format(std::move(format)), requestId(requestId) {}
+
+    ~PreviewOutput() {
+      // An external viewer may still be using a path handed off by Open.
+      if (!opened && !path.isEmpty()) QFile::remove(path);
+    }
+
+    QString path;
+    QString format;
+    uint64_t requestId;
+    bool opened = false;
+  };
+
   struct StartupProgressContext {
     MainWindow *window = nullptr;
     uint64_t generation = 0;
@@ -1040,13 +1055,31 @@ class MainWindow : public QMainWindow {
     if (outputCombo_) outputCombo_->setEnabled(true);
   }
 
-  void setPreviewImageReady(bool ready) {
+  bool hasCurrentOutput() const {
+    return lastOutput_ && !lastOutput_->path.isEmpty() && lastOutput_->requestId == latestUiRequestId_.load();
+  }
+
+  void updateOutputActions() {
+    const bool current = hasCurrentOutput();
+    const bool ready = current && !lastPreview_.isNull();
     copyImageButton_->setEnabled(ready);
     saveImageButton_->setEnabled(ready);
+    openButton_->setEnabled(current);
+    const QString format = current ? lastOutput_->format.toUpper() : selectedOutputFormatText();
+    openButton_->setText(QString("打开 %1").arg(format));
+    croppedPreview_->setToolTip(!current && !lastPreview_.isNull()
+        ? QStringLiteral("这是上一次的预览。当前内容排版成功后可保存、复制或打开。") : QString());
+  }
+
+  uint64_t invalidateCurrentOutput() {
+    const uint64_t requestId = ++latestUiRequestId_;
+    updateOutputActions();
+    return requestId;
   }
 
   void scheduleAutoRender() {
     if (shuttingDown_.load() || !autoRenderTimer_) return;
+    invalidateCurrentOutput();
     if (!profileCombo_ || profileCombo_->currentIndex() < 0) return;
     if (!hasRenderer()) {
       pendingStartupRender_ = true;
@@ -1062,12 +1095,6 @@ class MainWindow : public QMainWindow {
 
   QString selectedOutputFormatText() const {
     return selectedOutputFormat() == STEMTEX_OUTPUT_SVG ? "SVG" : "PDF";
-  }
-
-  void updateOpenButtonText() {
-    if (!openButton_) return;
-    QString label = lastOutputFormat_.isEmpty() ? selectedOutputFormatText() : lastOutputFormat_.toUpper();
-    openButton_->setText(QString("打开 %1").arg(label));
   }
 
   QString lightHtml(bool ok) const {
@@ -1269,7 +1296,7 @@ class MainWindow : public QMainWindow {
 
   void stopRenderer(bool asyncDestroy = true) {
     ++rendererGeneration_;
-    ++latestUiRequestId_;
+    invalidateCurrentOutput();
     enginePollTimer_->stop();
     if (autoRenderTimer_) autoRenderTimer_->stop();
     cancelStartupProgress();
@@ -1283,6 +1310,7 @@ class MainWindow : public QMainWindow {
       lua = std::move(luaRenderer_);
       luaInstalled_.store(false);
     }
+    if (renderer) stemtex_renderer_cancel_current(renderer, nullptr, nullptr);
     if (lua) {
       lua->cancel();
       // QProcess and its owner are always destroyed on the background thread.
@@ -1300,8 +1328,7 @@ class MainWindow : public QMainWindow {
   }
 
   void clearProfileOutput() {
-    lastOutputPath_.clear();
-    lastOutputFormat_.clear();
+    lastOutput_.reset();
     lastPreview_ = QImage();
     lastPreviewDisplaySize_ = QSize();
     lastSummaryText_.clear();
@@ -1312,9 +1339,7 @@ class MainWindow : public QMainWindow {
     croppedPreview_->setText(QString());
     setPreviewWarning(STEMTEX_RENDER_OUTCOME_OK, 0, QString());
     details_->clear();
-    openButton_->setEnabled(false);
-    updateOpenButtonText();
-    setPreviewImageReady(false);
+    updateOutputActions();
   }
 
   bool hasRenderer() const {
@@ -1418,6 +1443,7 @@ class MainWindow : public QMainWindow {
       cfg.request_timeout_ms = 90000;
       cfg.xdvipdfmx_timeout_ms = 90000;
       cfg.spare_worker_count = 0;
+      cfg.delete_intermediates = 1;
       StemTeXErrorCode code = STEMTEX_OK;
       char *error = nullptr;
       StemTeXRenderer *renderer = nullptr;
@@ -1545,6 +1571,7 @@ class MainWindow : public QMainWindow {
 
   void renderSnippet() {
     if (autoRenderTimer_) autoRenderTimer_->stop();
+    const uint64_t requestId = invalidateCurrentOutput();
     uint64_t generation = rendererGeneration_.load();
     if (!hasRenderer()) {
       if (usingLua() && !startupTimingActive_) {
@@ -1553,12 +1580,11 @@ class MainWindow : public QMainWindow {
       }
       pendingStartupRender_ = true;
       updateEngineStatus(false, spareReady_, spareTarget_, "renderer is still starting; this request will run after init");
-      setPreviewImageReady(false);
       details_->clear();
       return;
     }
     if (usingLua()) {
-      renderLuaSnippet();
+      renderLuaSnippet(generation, requestId);
       return;
     }
     QString snippet = editor_->text();
@@ -1567,18 +1593,23 @@ class MainWindow : public QMainWindow {
     double fontSize = fontSizeSpin_->value();
     StemTeXOutputFormat outputFormat = selectedOutputFormat();
     QString outputLabel = outputFormat == STEMTEX_OUTPUT_SVG ? "SVG" : "PDF";
+    auto encoded = encodeSnippetForTeX(snippet, encoding);
+    if (!encoded) {
+      const QString message = QStringLiteral("%1 无法无损表示当前内容，请切换到 UTF-8 后重试。").arg(encoding);
+      setPreviewWarning(STEMTEX_RENDER_OUTCOME_INVALID_ARGUMENT, 0, message);
+      refreshEngineStatus(QStringLiteral("输入编码转换失败"));
+      details_->setPlainText(message);
+      return;
+    }
     refreshEngineStatus(QString("render %1 request submitted").arg(outputLabel));
-    setPreviewImageReady(false);
     details_->clear();
-    QByteArray text = encodeSnippetForTeX(snippet, encoding);
-    uint64_t uiRequestId = ++latestUiRequestId_;
-    if (!postBackground([this, text, width, fontSize, outputFormat, outputLabel, uiRequestId, generation]() {
+    postBackground([this, text = std::move(*encoded), width, fontSize, outputFormat, outputLabel, requestId, generation]() {
       StemTeXErrorCode code = STEMTEX_OK;
       char *error = nullptr;
       StemTeXRenderOutputResult result{};
       int ok = 0;
       if (!shuttingDown_.load() && generation == rendererGeneration_.load() &&
-          uiRequestId == latestUiRequestId_.load()) {
+          requestId == latestUiRequestId_.load()) {
         std::lock_guard<std::mutex> lifecycleLock(gRendererLifecycleMutex);
         StemTeXRenderer *renderer = nullptr;
         {
@@ -1586,7 +1617,7 @@ class MainWindow : public QMainWindow {
           renderer = renderer_;
         }
         if (renderer && !shuttingDown_.load() && generation == rendererGeneration_.load() &&
-            uiRequestId == latestUiRequestId_.load()) {
+            requestId == latestUiRequestId_.load()) {
           ok = stemtex_renderer_render_block(renderer, text.constData(), width, fontSize, outputFormat,
                                                              &result, &code, &error);
         } else {
@@ -1598,6 +1629,8 @@ class MainWindow : public QMainWindow {
       QString outputPath = ok && result.output_path_utf8 ? QString::fromUtf8(result.output_path_utf8) : QString();
       QString resultFormat = ok && result.output_format_utf8 ? QString::fromUtf8(result.output_format_utf8)
                                                              : outputLabel.toLower();
+      auto output = ok ? std::make_shared<PreviewOutput>(std::move(outputPath), std::move(resultFormat), requestId)
+                       : nullptr;
       QString summary = ok && result.summary_json_utf8 ? QString::fromUtf8(result.summary_json_utf8) : QString();
       StemTeXRenderOutcomeCode outcomeCode = ok ? result.outcome_code : STEMTEX_RENDER_OUTCOME_INTERNAL;
       int issueFlags = ok ? result.issue_flags : 0;
@@ -1609,11 +1642,11 @@ class MainWindow : public QMainWindow {
       }
       stemtex_renderer_free_string(error);
       stemtex_renderer_free_output_result(&result);
-      QMetaObject::invokeMethod(this, [this, uiRequestId, generation, ok, code, outputPath, resultFormat, summary,
+      QMetaObject::invokeMethod(this, [this, requestId, generation, output = std::move(output), code, summary,
                                        outcomeCode, issueFlags, outcomeMessage, errorText]() {
         if (shuttingDown_.load() || generation != rendererGeneration_.load() ||
-            uiRequestId != latestUiRequestId_.load()) return;
-        if (!ok) {
+            requestId != latestUiRequestId_.load()) return;
+        if (!output) {
           setPreviewWarning(STEMTEX_RENDER_OUTCOME_INTERNAL, 0, errorText);
           refreshEngineStatus(code == STEMTEX_ERROR_CANCELLED
                                   ? QString("older request skipped because a newer request was submitted")
@@ -1622,31 +1655,25 @@ class MainWindow : public QMainWindow {
           return;
         }
         refreshEngineStatus();
-        lastOutputPath_ = outputPath;
-        lastOutputFormat_ = resultFormat;
-        updateOpenButtonText();
-        openButton_->setEnabled(!lastOutputPath_.isEmpty());
-        showOutputPreview(outputPath, resultFormat, widthSpin_->value());
-        setPreviewImageReady(!lastPreview_.isNull());
+        lastOutput_ = output;
+        showOutputPreview(output->path, output->format);
+        updateOutputActions();
         lastOutcomeCode_ = outcomeCode;
         lastIssueFlags_ = issueFlags;
         lastOutcomeMessage_ = outcomeMessage;
         setPreviewWarning(outcomeCode, issueFlags, outcomeMessage);
-        lastSummaryText_ = QString("renderer request: %1\n").arg(uiRequestId) + oneLineJsonMetric(summary) +
+        lastSummaryText_ = QString("renderer request: %1\n").arg(requestId) + oneLineJsonMetric(summary) +
                            "\n\n" + summary;
         updateDetailsText();
       }, Qt::QueuedConnection);
-    })) {}
+    });
   }
 
-  void renderLuaSnippet() {
-    const uint64_t generation = rendererGeneration_.load();
-    const uint64_t requestId = ++latestUiRequestId_;
+  void renderLuaSnippet(uint64_t generation, uint64_t requestId) {
     const QByteArray snippet = editor_->text().toUtf8();
     const double width = widthSpin_->value();
     const double fontSize = fontSizeSpin_->value();
     const bool svg = selectedOutputFormat() == STEMTEX_OUTPUT_SVG;
-    setPreviewImageReady(false);
     details_->clear();
     refreshEngineStatus(QStringLiteral("正在提交排版"));
     postBackground([this, generation, requestId, snippet, width, fontSize, svg]() {
@@ -1662,22 +1689,21 @@ class MainWindow : public QMainWindow {
       luaRendering_.store(true);
       const stemtex::LuaRenderResult result = renderer->render(snippet, width, fontSize, svg);
       luaRendering_.store(false);
-      QMetaObject::invokeMethod(this, [this, generation, requestId, result, width]() {
+      auto output = result.ok ? std::make_shared<PreviewOutput>(result.outputPath, result.outputFormat, requestId)
+                              : nullptr;
+      QMetaObject::invokeMethod(this, [this, generation, requestId, result, output = std::move(output)]() {
         if (shuttingDown_.load() || generation != rendererGeneration_.load() ||
             requestId != latestUiRequestId_.load()) return;
-        if (!result.ok) {
+        if (!output) {
           setPreviewWarning(STEMTEX_RENDER_OUTCOME_TEX_SNIPPET, 0, result.error);
           refreshEngineStatus(QStringLiteral("排版失败；可修正后继续"));
           details_->setPlainText(result.error);
           return;
         }
         refreshEngineStatus();
-        lastOutputPath_ = result.outputPath;
-        lastOutputFormat_ = result.outputFormat;
-        updateOpenButtonText();
-        openButton_->setEnabled(!lastOutputPath_.isEmpty());
-        showOutputPreview(result.outputPath, result.outputFormat, width);
-        setPreviewImageReady(!lastPreview_.isNull());
+        lastOutput_ = output;
+        showOutputPreview(output->path, output->format);
+        updateOutputActions();
         lastOutcomeCode_ = result.recoverable ? STEMTEX_RENDER_OUTCOME_RECOVERABLE : STEMTEX_RENDER_OUTCOME_OK;
         lastIssueFlags_ = result.issueFlags;
         lastOutcomeMessage_ = result.outcomeMessage;
@@ -1689,7 +1715,7 @@ class MainWindow : public QMainWindow {
     });
   }
 
-  void showCroppedPreview(const QString &pdfPath, double widthPt) {
+  void showCroppedPreview(const QString &pdfPath) {
     CroppedPreview cropped = renderPdfPreview(pdfPath, dpiSpin_->value(), paddingSpin_->value());
     if (cropped.image.isNull()) {
       lastPreview_ = QImage();
@@ -1703,7 +1729,7 @@ class MainWindow : public QMainWindow {
     updatePreviewPixmap();
   }
 
-  void showSvgPreview(const QString &svgPath, double widthPt) {
+  void showSvgPreview(const QString &svgPath) {
     CroppedPreview preview = renderSvgPreview(svgPath, dpiSpin_->value(), paddingSpin_->value());
     if (preview.image.isNull()) {
       lastPreview_ = QImage();
@@ -1717,40 +1743,60 @@ class MainWindow : public QMainWindow {
     updatePreviewPixmap();
   }
 
-  void showOutputPreview(const QString &outputPath, const QString &format, double widthPt) {
+  void showOutputPreview(const QString &outputPath, const QString &format) {
     if (format.compare("svg", Qt::CaseInsensitive) == 0) {
-      showSvgPreview(outputPath, widthPt);
+      showSvgPreview(outputPath);
     } else {
-      showCroppedPreview(outputPath, widthPt);
+      showCroppedPreview(outputPath);
     }
   }
 
   void rerenderLastPreview() {
-    if (lastOutputPath_.isEmpty()) {
-      updatePreviewPixmap();
-      return;
-    }
-    showOutputPreview(lastOutputPath_, lastOutputFormat_, widthSpin_->value());
-    setPreviewImageReady(!lastPreview_.isNull());
+    if (!hasCurrentOutput()) return;
+    showOutputPreview(lastOutput_->path, lastOutput_->format);
+    updateOutputActions();
     updateDetailsText();
   }
 
   void copyPreviewImage() {
-    if (lastPreview_.isNull()) return;
+    if (!hasCurrentOutput() || lastPreview_.isNull()) return;
     QApplication::clipboard()->setImage(lastPreview_);
     updateEngineStatus(hasRenderer(), spareReady_, spareTarget_);
   }
 
   void savePreviewImage() {
-    if (lastPreview_.isNull()) return;
-    QString path = QFileDialog::getSaveFileName(this, "Save image", QDir::home().filePath("stemtex-snippet.png"),
-                                                "PNG image (*.png);;JPEG image (*.jpg *.jpeg);;BMP image (*.bmp)");
+    if (!hasCurrentOutput() || lastPreview_.isNull()) return;
+    const uint64_t requestId = lastOutput_->requestId;
+    QStringList filters = {"PNG image (*.png)", "BMP image (*.bmp)"};
+    const auto formats = QImageWriter::supportedImageFormats();
+    if (formats.contains("jpeg") || formats.contains("jpg")) filters.insert(1, "JPEG image (*.jpg *.jpeg)");
+    QString selectedFilter = filters.front();
+    const QString path = QFileDialog::getSaveFileName(this, "Save image", QDir::home().filePath("stemtex-snippet.png"),
+                                                      filters.join(";;"), &selectedFilter);
     if (path.isEmpty()) return;
-    if (!lastPreview_.save(path)) {
-      updateEngineStatus(hasRenderer(), spareReady_, spareTarget_, "save failed");
+    if (!hasCurrentOutput() || lastOutput_->requestId != requestId || lastPreview_.isNull()) {
+      statusBar()->showMessage(QStringLiteral("排版结果已更改，未保存图像。"), 5000);
       return;
     }
-    updateEngineStatus(hasRenderer(), spareReady_, spareTarget_);
+
+    QByteArray format = QFileInfo(path).suffix().toLower().toLatin1();
+    if (format.isEmpty()) format = selectedFilter.section(' ', 0, 0).toLower().toLatin1();
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) {
+      statusBar()->showMessage(QStringLiteral("保存失败：%1").arg(file.errorString()), 5000);
+      return;
+    }
+    QImageWriter writer(&file, format);
+    if (!writer.write(lastPreview_)) {
+      statusBar()->showMessage(QStringLiteral("保存失败：%1").arg(writer.errorString()), 5000);
+      return;
+    }
+    if (!file.commit()) {
+      statusBar()->showMessage(QStringLiteral("保存失败：%1").arg(file.errorString()), 5000);
+      return;
+    }
+    statusBar()->showMessage(QStringLiteral("图像已保存。"), 3000);
   }
 
   void updatePreviewPixmap() {
@@ -1785,9 +1831,9 @@ class MainWindow : public QMainWindow {
   }
 
   void updateDetailsText() {
-    if (!details_ || lastPreview_.isNull()) return;
-    QString previewLabel = lastOutputFormat_.compare("svg", Qt::CaseInsensitive) == 0 ? "SVG preview raster"
-                                                                                      : "PDF preview";
+    if (!hasCurrentOutput() || lastPreview_.isNull()) return;
+    const QString previewLabel = lastOutput_->format.compare("svg", Qt::CaseInsensitive) == 0 ? "SVG preview raster"
+                                                                                               : "PDF preview";
     QString outcomeText;
     if (lastOutcomeCode_ != STEMTEX_RENDER_OUTCOME_OK || lastIssueFlags_ != 0) {
       outcomeText = QString("outcome: %1, issue flags: %2, %3\n")
@@ -1832,8 +1878,7 @@ class MainWindow : public QMainWindow {
   mutable std::mutex rendererMutex_;
   std::atomic<bool> shuttingDown_{false};
   std::atomic<uint64_t> rendererGeneration_{0};
-  QString lastOutputPath_;
-  QString lastOutputFormat_;
+  std::shared_ptr<PreviewOutput> lastOutput_;
   QsciScintilla *editor_ = nullptr;
   QSlider *widthSlider_ = nullptr;
   QDoubleSpinBox *widthSpin_ = nullptr;
@@ -1874,14 +1919,12 @@ class MainWindow : public QMainWindow {
   qint64 currentStartupStageStartedMs_ = 0;
   bool startupTimingActive_ = false;
   QTimer *enginePollTimer_ = nullptr;
-  QTimer *editorPollTimer_ = nullptr;
   QTimer *autoRenderTimer_ = nullptr;
   std::mutex backgroundMutex_;
   std::condition_variable backgroundCv_;
   std::deque<std::function<void()>> backgroundQueue_;
   std::thread backgroundWorker_;
   bool backgroundStop_ = false;
-  QString observedEditorText_;
   int spareReady_ = 0;
   int spareTarget_ = 0;
   QString engineNote_;

@@ -263,16 +263,21 @@ class CreatorWindow : public QMainWindow {
     connect(nameEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
       createButton_->setEnabled(selectionsValid() && preamble_valid_ && !text.trimmed().isEmpty());
     });
+    preferred_font_ids_.insert(textCombo_, QStringLiteral("latin-modern"));
+    preferred_font_ids_.insert(mathCombo_, QStringLiteral("latin-modern-math"));
+    preferred_font_ids_.insert(cjkCombo_, engine_ == STEMTEX_PROFILE_ENGINE_LUAHBTEX ? "none" : "simsun");
     for (QComboBox *combo : {textCombo_, mathCombo_, cjkCombo_}) {
-      connect(combo, &QComboBox::currentIndexChanged, this, [this](int) { selectionChanged(); });
+      connect(combo, &QComboBox::currentIndexChanged, this, [this, combo](int) {
+        preferred_font_ids_.insert(combo, selectedId(combo));
+        selectionChanged();
+      });
     }
     connect(packageTree_, &QTreeWidget::itemChanged, this,
             [this](QTreeWidgetItem *item, int column) { packageSelectionChanged(item, column); });
     connect(userPreambleEdit_, &QPlainTextEdit::textChanged, this, [this]() { selectionChanged(); });
     connect(createButton_, &QPushButton::clicked, this, [this]() { createProfile(); });
 
-    reloadCatalog("latin-modern", "latin-modern-math",
-                  engine_ == STEMTEX_PROFILE_ENGINE_LUAHBTEX ? "none" : "simsun");
+    reloadCatalog();
   }
 
   bool smokeCheck() const {
@@ -340,9 +345,6 @@ class CreatorWindow : public QMainWindow {
   }
 
   void switchEngine() {
-    const QString text = selectedId(textCombo_);
-    const QString math = selectedId(mathCombo_);
-    const QString cjk = selectedId(cjkCombo_);
     if (engine_ == STEMTEX_PROFILE_ENGINE_LUAHBTEX) lua_texmf_root_ = texmf_root_;
     else xetex_texmf_root_ = texmf_root_;
     engine_ = static_cast<StemTeXProfileEngine>(engineCombo_->currentData().toInt());
@@ -350,7 +352,7 @@ class CreatorWindow : public QMainWindow {
       texmf_root_ = lua_texmf_root_;
     else texmf_root_ = xetex_texmf_root_;
     texmfEdit_->setText(texmf_root_);
-    reloadCatalog(text, math, cjk);
+    reloadCatalog();
   }
 
   void chooseTexmfRoot() {
@@ -358,12 +360,9 @@ class CreatorWindow : public QMainWindow {
     if (selected.isEmpty()) return;
     QString normalized = cleanAbsolutePath(selected);
     if (normalized == texmf_root_) return;
-    QString oldText = selectedId(textCombo_);
-    QString oldMath = selectedId(mathCombo_);
-    QString oldCjk = selectedId(cjkCombo_);
     texmf_root_ = normalized;
     texmfEdit_->setText(texmf_root_);
-    reloadCatalog(oldText, oldMath, oldCjk);
+    reloadCatalog();
   }
 
   void addCatalogItems(QComboBox *combo, const QJsonArray &fonts, const QString &role, const QString &wantedId) {
@@ -422,7 +421,8 @@ class CreatorWindow : public QMainWindow {
   QStringList explicitPackageIds() const {
     QStringList result;
     for (const QString &id : package_catalog_order_) {
-      if (explicit_package_ids_.contains(id)) result.push_back(id);
+      if (explicit_package_ids_.contains(id) && (package_items_.value(id)->flags() & Qt::ItemIsEnabled))
+        result.push_back(id);
     }
     return result;
   }
@@ -436,6 +436,8 @@ class CreatorWindow : public QMainWindow {
     if (!json) {
       QString message = profileErrorText(error);
       packageTree_->clear();
+      package_items_.clear();
+      package_catalog_order_.clear();
       packagePlanLabel_->setText(message);
       packageNoticeLabel_->hide();
       package_plan_valid_ = false;
@@ -448,6 +450,8 @@ class CreatorWindow : public QMainWindow {
     stemtex_profile_free_string(error);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
       packageTree_->clear();
+      package_items_.clear();
+      package_catalog_order_.clear();
       packagePlanLabel_->setText(parseError.errorString());
       packageNoticeLabel_->hide();
       package_plan_valid_ = false;
@@ -455,19 +459,16 @@ class CreatorWindow : public QMainWindow {
       return false;
     }
 
-    const QSet<QString> previousExplicit = explicit_package_ids_;
     updating_packages_ = true;
     packageTree_->clear();
     package_items_.clear();
     package_catalog_order_.clear();
-    explicit_package_ids_.clear();
     for (const QJsonValue &value : document.object().value("packages").toArray()) {
       const QJsonObject package = value.toObject();
       const QString id = package.value("id").toString();
       const bool available = package.value("available").toBool();
-      const bool selected = available && (package_selection_initialized_
-                                               ? previousExplicit.contains(id)
-                                               : package.value("defaultEnabled").toBool());
+      if (!package_selection_initialized_ && available && package.value("defaultEnabled").toBool())
+        explicit_package_ids_.insert(id);
       auto *item = new QTreeWidgetItem(packageTree_);
       item->setText(0, package.value("displayName").toString());
       item->setText(1, packageCategoryLabel(package.value("category").toString()));
@@ -485,7 +486,7 @@ class CreatorWindow : public QMainWindow {
       Qt::ItemFlags flags = item->flags() | Qt::ItemIsUserCheckable;
       if (!available) flags &= ~(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
       item->setFlags(flags);
-      item->setCheckState(0, selected ? Qt::Checked : Qt::Unchecked);
+      item->setCheckState(0, available && explicit_package_ids_.contains(id) ? Qt::Checked : Qt::Unchecked);
       QString tooltip = purpose;
       const QString relative = package.value("relativePath").toString();
       if (!relative.isEmpty()) tooltip += QStringLiteral("\nTeX Live: texmf-dist/%1").arg(relative);
@@ -497,7 +498,6 @@ class CreatorWindow : public QMainWindow {
       for (int column = 0; column < 4; ++column) item->setToolTip(column, tooltip);
       package_items_.insert(id, item);
       package_catalog_order_.push_back(id);
-      if (selected) explicit_package_ids_.insert(id);
     }
     package_selection_initialized_ = true;
     updating_packages_ = false;
@@ -618,7 +618,7 @@ class CreatorWindow : public QMainWindow {
     statusBar()->showMessage(message);
   }
 
-  void reloadCatalog(const QString &wantedText, const QString &wantedMath, const QString &wantedCjk) {
+  void reloadCatalog() {
     if (engine_ == STEMTEX_PROFILE_ENGINE_LUAHBTEX && !hasLuaLatexTree(texmf_root_)) {
       clearCatalogs(QCoreApplication::translate("ProfileCreator", "The selected tree is missing LuaLaTeX packages. Choose a TeX Live tree containing LuaLaTeX and luaotfload."));
       return;
@@ -644,9 +644,9 @@ class CreatorWindow : public QMainWindow {
       return;
     }
     QJsonArray fonts = document.object().value("fonts").toArray();
-    addCatalogItems(textCombo_, fonts, "text", wantedText);
-    addCatalogItems(mathCombo_, fonts, "math", wantedMath);
-    addCatalogItems(cjkCombo_, fonts, "cjk", wantedCjk);
+    addCatalogItems(textCombo_, fonts, "text", preferred_font_ids_.value(textCombo_));
+    addCatalogItems(mathCombo_, fonts, "math", preferred_font_ids_.value(mathCombo_));
+    addCatalogItems(cjkCombo_, fonts, "cjk", preferred_font_ids_.value(cjkCombo_));
     if (reloadPackageCatalog())
       statusBar()->showMessage(QCoreApplication::translate("ProfileCreator", "Loaded the current TeX Live font and package catalogs"), 4000);
     selectionChanged();
@@ -764,6 +764,7 @@ class CreatorWindow : public QMainWindow {
   QComboBox *textCombo_ = nullptr;
   QComboBox *mathCombo_ = nullptr;
   QComboBox *cjkCombo_ = nullptr;
+  QHash<QComboBox *, QString> preferred_font_ids_;
   QLabel *selectionInfo_ = nullptr;
   QTreeWidget *packageTree_ = nullptr;
   QLabel *packagePlanLabel_ = nullptr;

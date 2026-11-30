@@ -93,6 +93,8 @@ if(MSVC)
   target_compile_options(stemtex-renderer-gui PRIVATE /utf-8)
   target_link_libraries(stemtex-renderer-gui PRIVATE delayimp)
   target_link_options(stemtex-renderer-gui PRIVATE "/DELAYLOAD:stemtex-renderer.dll")
+  target_sources(stemtex-renderer-gui PRIVATE
+    ../texlive-xetex/src/windows_mingw_wrapper/active-code-page-utf8.manifest)
 endif()
 
 add_custom_command(TARGET stemtex-renderer-gui POST_BUILD
@@ -190,6 +192,9 @@ add_custom_target(stemtex-profile-creator-i18n-smoke
 add_dependencies(stemtex-profile-creator stemtex-renderer-gui stemtex-profile)
 
 if(TARGET Qt6::windeployqt)
+  if(NOT TARGET Qt6::QJpegPlugin)
+    message(FATAL_ERROR "Qt's JPEG image format plugin is required to deploy the GUI")
+  endif()
   add_custom_command(TARGET stemtex-renderer-gui POST_BUILD
     COMMAND $<TARGET_FILE:Qt6::windeployqt>
             --no-translations
@@ -210,6 +215,12 @@ if(TARGET Qt6::windeployqt)
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/networkinformation
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/styles
             $<TARGET_FILE_DIR:stemtex-renderer-gui>/tls
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            $<TARGET_FILE_DIR:stemtex-renderer-gui>/imageformats
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:Qt6::QJpegPlugin>
+            $<TARGET_FILE_DIR:stemtex-renderer-gui>/imageformats
     COMMENT "Deploying Qt runtime for stemtex-renderer-gui"
+    VERBATIM
   )
 endif()

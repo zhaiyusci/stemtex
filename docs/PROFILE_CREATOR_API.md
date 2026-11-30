@@ -110,6 +110,12 @@ need shell escape or an external conversion/layout executable. `graphicx`
 readiness is tested with an in-memory box transform, so creating a profile does
 not require an external image file.
 
+XeTeX can include external images in PDF. The SVG converter rejects image
+specials it cannot represent. The LuaHBTeX DVI drivers support box transforms
+and native TeX drawings. For external PNGs, LuaHBTeX PDF needs explicit
+bounding-box dimensions because shell escape is disabled. Use PDF for these
+images.
+
 Selecting both `physics` and `siunitx` follows `siunitx`'s own compatibility
 policy: `physics` is loaded first and retains `\qty`; users can use `\SI`,
 `\num`, and `\unit` for `siunitx` input. The resolver reports this as a

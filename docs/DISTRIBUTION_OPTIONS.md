@@ -16,7 +16,7 @@ StemTeX/
   gui/
     stemtex-renderer-gui.exe
     stemtex-profile-creator.exe
-    Qt runtime files
+    Qt runtime, JPEG plugin and app-local MSVC runtime files
     profiles/
       <name>/
         preamble.tex
@@ -30,6 +30,7 @@ StemTeX/
       dvipdfmxdaemon.dll
       dvisvgmdaemon.exe
       dvisvgmdaemon.dll
+      app-local MSVC runtime DLLs
       icu-data/
     bin/luatex/
       luahbtex.exe
@@ -41,11 +42,13 @@ StemTeX/
     bin/sdk/
       stemtex-renderer.dll
       stemtex-profile.dll
+      app-local MSVC runtime DLLs
     sdk/include/
       stemtex_renderer.h
       stemtex_profile.h
     sdk/lib/
       stemtex-renderer.lib
+      stemtex-profile.lib
     texmf-dist/
     texmf-var/
     VERSION
@@ -65,10 +68,10 @@ engine selector lets you switch to LuaTeX.
 
 | Installer component | Contents |
 | --- | --- |
-| `runtime` | Shared PDF/SVG converters, native libraries and SDK. |
-| `xetex` | XeTeX daemon and worker host, ICU data, format and cache helpers. |
+| `runtime` | Shared PDF/SVG converters, app-local MSVC runtime and Profile Creator SDK. |
+| `xetex` | XeTeX daemon and worker host, renderer SDK, ICU data, format and cache helpers. |
 | `luatex` | Patched LuaHBTeX, matching checkpoint file and runtime DLLs. |
-| `gui` | Renderer GUI, Profile Creator and the bundled profile. |
+| `gui` | Renderer GUI, Profile Creator and the bundled profile. Also includes the renderer DLL used to inspect profiles. |
 | `texmf` | Bundled macro and font data for each selected engine. Omit when supplying an external TeX tree. |
 
 ## Runtime Ownership

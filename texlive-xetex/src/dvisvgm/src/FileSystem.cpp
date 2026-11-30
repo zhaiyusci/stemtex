@@ -36,6 +36,7 @@
 
 #ifdef _WIN32
 	#include <direct.h>
+	#include <filesystem>
 	#include "windows.hpp"
 	const char *FileSystem::DEVNULL = "nul";
 	const char FileSystem::PATHSEP = '\\';
@@ -320,7 +321,7 @@ bool FileSystem::exists (const string &fname) {
 	if (const char *cfname = fname.c_str()) {
 
 #ifdef _WIN32
-		return GetFileAttributes(cfname) != INVALID_FILE_ATTRIBUTES;
+		return GetFileAttributesW(filesystem::u8path(fname).c_str()) != INVALID_FILE_ATTRIBUTES;
 #else
 		struct stat attr;
 		return stat(cfname, &attr) == 0;
@@ -334,7 +335,7 @@ bool FileSystem::exists (const string &fname) {
 bool FileSystem::isDirectory (const string &fname) {
 	if (const char *cfname = fname.c_str()) {
 #ifdef _WIN32
-		auto attr = GetFileAttributes(cfname);
+		auto attr = GetFileAttributesW(filesystem::u8path(fname).c_str());
 		return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 #else
 		struct stat attr;

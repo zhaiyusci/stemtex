@@ -7,7 +7,7 @@ generated-C XeTeX daemon or its static third-party dependencies.
 ## Prerequisites
 
 - Visual Studio 2022 with the x64 C++ toolchain;
-- CMake 3.20 or newer;
+- CMake 3.25 or newer for the checked-in presets;
 - Qt 6.11 or newer with `Core`, `Gui`, `Widgets`, `Pdf`, `Svg`, and
   `LinguistTools`, including `qtbase_zh_CN.qm` for the Profile Creator;
 - Python 3 for the checkpoint state audit;
@@ -16,6 +16,13 @@ generated-C XeTeX daemon or its static third-party dependencies.
 The checked-in presets currently point at the repository's maintained Qt and
 Ninja locations. Override `CMAKE_PREFIX_PATH` or `CMAKE_MAKE_PROGRAM` during
 configure when using a different local installation.
+
+CMake stages the x64 MSVC runtime DLLs beside the GUI, SDK and worker host.
+Install the matching Visual C++ redistributable component in Visual Studio or
+set `STEMTEX_MSVC_CRT_DIR` to its x64 CRT DLL directory when configuring. The
+installer uses these app-local files. An SDK host should deploy the DLLs from
+`runtime/bin/sdk` beside its executable or load them through its SDK DLL search
+directory. GUI deployment includes the Qt JPEG image format plugin.
 
 CMake install also consumes these prebuilt inputs by default:
 
@@ -290,8 +297,11 @@ dist/installer/StemTeX-<version>-Setup.exe
 ```
 
 The script installs the application and the CMake `LuaHBTeX` component into
-a fresh stage, verifies the Lua engine and checkpoint file against the build
-manifest, and generates the XeTeX format with that stage's own macro tree.
+a fresh stage. It checks the installed Lua engine, checkpoint file and runtime
+DLLs against the build manifest, and checks that the manifest matches the
+current StemTeX build script and engine patches. Rebuild LuaHBTeX to refresh an
+older manifest. The script then generates the XeTeX format with that stage's
+own macro tree.
 Use `-StageDir` and `-OutputDir` for a second build of the same version.
 
 The installer offers XeTeX with the GUI and bundled fonts by default. The
@@ -304,6 +314,8 @@ installs both and shares the converters. For unattended installs use
 the matching macro and font trees for the selected engines. For example,
 `/COMPONENTS=luatex,gui,texmf` installs the standalone Lua GUI and
 `/COMPONENTS=luatex,gui` uses a user-supplied TeX tree.
+The public renderer SDK headers and import library are part of the XeTeX
+component. The Profile Creator SDK is available in all install types.
 
 On a test installation, run each installed GUI's `--smoke` check. With both
 engines installed, run `stemtex-renderer-gui.exe --smoke --engine luatex` as

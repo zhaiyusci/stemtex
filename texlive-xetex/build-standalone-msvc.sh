@@ -86,6 +86,22 @@ need_file "$prebuilt/lib/icuin.lib"
 need_file "$prebuilt/lib/icuuc.lib"
 need_file "$prebuilt/lib/icudt.lib"
 need_file "$root/src/windows_mingw_wrapper/calldll.c"
+utf8_manifest="$root/src/windows_mingw_wrapper/active-code-page-utf8.manifest"
+need_file "$utf8_manifest"
+
+# Link current Windows path handling ahead of the prebuilt archive so its
+# older versions of these objects remain in the archive.
+kpse_overrides=(progname cnf db dir)
+kpse_sources_win=()
+kpse_objects_win=()
+mkdir -p "$out/obj/kpathsea"
+for name in "${kpse_overrides[@]}"; do
+  source="$root/src/texk/kpathsea/$name.c"
+  need_file "$source"
+  kpse_sources_win+=("\"$(cygpath -w "$source")\"")
+  kpse_objects_win+=("obj\\kpathsea\\${name}.obj")
+done
+run_vc "$out" "cl /nologo /O2 /MT /utf-8 /wd4244 /wd4267 /wd4996 /DWIN32=1 /D_WIN32=1 /DHAVE_CONFIG_H=1 /DNO_KPSE_DLL=1 /DMAKE_KPSE_DLL=1 /I\"$(cygpath -w "$prebuilt/texk")\" /Foobj\kpathsea\\ /c ${kpse_sources_win[*]}"
 
 common_includes=(
   "$out/msvc-config"
@@ -206,8 +222,9 @@ libs_win="$(msys_to_win_list "${libs[@]}")"
 
 system_libs="ws2_32.lib user32.lib advapi32.lib shell32.lib rpcrt4.lib gdi32.lib ole32.lib uuid.lib"
 
-run_vc "$out" "link /nologo /DLL /OUT:xetexdaemon.dll /IMPLIB:xetexdaemon.lib $top_objs $libs_win $system_libs"
-run_vc "$out" "cl /nologo /O2 /MT /utf-8 /DDLLPROC=dllxetexmain \"$(cygpath -w "$root/src/windows_mingw_wrapper/calldll.c")\" xetexdaemon.lib /link /OUT:xetexdaemon.exe"
+printf '%s\n' "/nologo /DLL /OUT:xetexdaemon.dll /IMPLIB:xetexdaemon.lib $top_objs ${kpse_objects_win[*]} $libs_win $system_libs" >"$out/link-xetexdaemon.rsp"
+run_vc "$out" "link @link-xetexdaemon.rsp"
+run_vc "$out" "cl /nologo /O2 /MT /utf-8 /DDLLPROC=dllxetexmain \"$(cygpath -w "$root/src/windows_mingw_wrapper/calldll.c")\" xetexdaemon.lib /link /OUT:xetexdaemon.exe /MANIFEST:EMBED /MANIFESTINPUT:\"$(cygpath -w "$utf8_manifest")\""
 
 echo "built: $out/xetexdaemon.dll"
 echo "built: $out/xetexdaemon.exe"
@@ -346,8 +363,9 @@ printf '%s\n' "${dvipdfmx_sources[@]}" libpaper/paper.c libpaper/dimen.c |
 dvipdfmx_objs="$(msys_to_win_list $(find "$out/obj/dvipdfm-x" -name '*.obj' | sort) "$out/obj/libpaper/paper.obj" "$out/obj/libpaper/dimen.obj")"
 dvipdfmx_libs="$(msys_to_win_list "$prebuilt/lib/libpng16_static.lib" "$prebuilt/lib/pplib.lib" "$prebuilt/lib/kpathsea.lib" "$prebuilt/lib/zs.lib")"
 
-run_vc "$out" "link /nologo /DLL /OUT:dvipdfmxdaemon.dll /IMPLIB:dvipdfmxdaemon.lib $dvipdfmx_objs $dvipdfmx_libs ws2_32.lib user32.lib advapi32.lib shell32.lib"
-run_vc "$out" "cl /nologo /O2 /MT /utf-8 /DDLLPROC=dlldvipdfmxmain \"$(cygpath -w "$root/src/windows_mingw_wrapper/calldll.c")\" dvipdfmxdaemon.lib /link /OUT:xdvipdfmxdaemon.exe"
+printf '%s\n' "/nologo /DLL /OUT:dvipdfmxdaemon.dll /IMPLIB:dvipdfmxdaemon.lib $dvipdfmx_objs ${kpse_objects_win[*]} $dvipdfmx_libs ws2_32.lib user32.lib advapi32.lib shell32.lib" >"$out/link-dvipdfmxdaemon.rsp"
+run_vc "$out" "link @link-dvipdfmxdaemon.rsp"
+run_vc "$out" "cl /nologo /O2 /MT /utf-8 /DDLLPROC=dlldvipdfmxmain \"$(cygpath -w "$root/src/windows_mingw_wrapper/calldll.c")\" dvipdfmxdaemon.lib /link /OUT:xdvipdfmxdaemon.exe /MANIFEST:EMBED /MANIFESTINPUT:\"$(cygpath -w "$utf8_manifest")\""
 
 echo "built: $out/dvipdfmxdaemon.dll"
 echo "built: $out/xdvipdfmxdaemon.exe"

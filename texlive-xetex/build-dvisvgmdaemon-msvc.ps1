@@ -21,17 +21,22 @@ $OutDir = Resolve-FullPath $OutDir
 $DvisvgmRoot = Join-Path $Root "src\dvisvgm"
 $DvisvgmSrc = Join-Path $DvisvgmRoot "src"
 $Prebuilt = Join-Path $Root "prebuilt-msvc"
+$Utf8Manifest = Join-Path $Root "src\windows_mingw_wrapper\active-code-page-utf8.manifest"
+$KpseOverrides = @("progname", "cnf", "db", "dir") | ForEach-Object {
+  Join-Path $Root "src\texk\kpathsea\$_.c"
+}
 $ObjDir = Join-Path $OutDir "obj\dvisvgm"
 
-foreach ($path in @(
+foreach ($path in ($KpseOverrides + @(
     (Join-Path $Prebuilt "lib\kpathsea.lib"),
     (Join-Path $Prebuilt "lib\freetype.lib"),
     (Join-Path $Prebuilt "lib\libpng16_static.lib"),
     (Join-Path $Prebuilt "lib\zs.lib"),
     (Join-Path $Prebuilt "lib\expat.lib"),
     (Join-Path $Root "src\windows_mingw_wrapper\calldll.c"),
+    $Utf8Manifest,
     (Join-Path $DvisvgmRoot "msvc\dvisvgmdaemon.cpp")
-  )) {
+  ))) {
   if (-not (Test-Path -LiteralPath $path)) {
     throw "missing file: $path"
   }
@@ -140,12 +145,20 @@ $CompileLines = @(
 foreach ($dir in $IncludeDirs) {
   $CompileLines += "/I" + (Quote-Arg $dir)
 }
+# Compile these files as Kpathsea internals and link them ahead of the archive.
+$KpseCompileRsp = Join-Path $OutDir "compile-dvisvgm-kpathsea.rsp"
+$KpseCompileLines = $CompileLines + "/DMAKE_KPSE_DLL=1"
+foreach ($src in $KpseOverrides) {
+  $KpseCompileLines += Quote-Arg $src
+}
+Set-Content -LiteralPath $KpseCompileRsp -Value $KpseCompileLines -Encoding ASCII
+
 foreach ($src in ($CppSources + $CSources)) {
   $CompileLines += Quote-Arg $src
 }
 Set-Content -LiteralPath $CompileRsp -Value $CompileLines -Encoding ASCII
 
-$CompileCmd = 'call "' + $VcVars + '" >nul && cd /d "' + $OutDir + '" && cl /c @compile-dvisvgmdaemon.rsp'
+$CompileCmd = 'call "' + $VcVars + '" >nul && cd /d "' + $OutDir + '" && cl /c @compile-dvisvgm-kpathsea.rsp && cl /c @compile-dvisvgmdaemon.rsp'
 cmd.exe /D /S /C $CompileCmd
 if ($LASTEXITCODE -ne 0) {
   throw "dvisvgmdaemon compile failed with exit code $LASTEXITCODE"
@@ -178,7 +191,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $CallDll = Join-Path $Root "src\windows_mingw_wrapper\calldll.c"
 $ExePath = Join-Path $OutDir "dvisvgmdaemon.exe"
-$ExeCmd = 'call "' + $VcVars + '" >nul && cd /d "' + $OutDir + '" && cl /nologo /O2 /MT /utf-8 /DDLLPROC=dlldvisvgmmain "' + $CallDll + '" dvisvgmdaemon.lib /link /OUT:"' + $ExePath + '"'
+$ExeCmd = 'call "' + $VcVars + '" >nul && cd /d "' + $OutDir + '" && cl /nologo /O2 /MT /utf-8 /DSTEMTEX_UTF8_ARGUMENTS /DDLLPROC=dlldvisvgmmain "' + $CallDll + '" dvisvgmdaemon.lib /link /OUT:"' + $ExePath + '" /MANIFEST:EMBED /MANIFESTINPUT:"' + $Utf8Manifest + '"'
 cmd.exe /D /S /C $ExeCmd
 if ($LASTEXITCODE -ne 0) {
   throw "dvisvgmdaemon exe build failed with exit code $LASTEXITCODE"

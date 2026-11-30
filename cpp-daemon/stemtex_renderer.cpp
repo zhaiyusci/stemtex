@@ -52,7 +52,9 @@ struct ApiException : std::runtime_error {
 
 StemTeXErrorCode exception_code(const std::exception &e) {
   const auto *api = dynamic_cast<const ApiException *>(&e);
-  return api ? api->code : STEMTEX_ERROR_INTERNAL;
+  if (api) return api->code;
+  if (dynamic_cast<const fs::filesystem_error *>(&e)) return STEMTEX_ERROR_FILESYSTEM;
+  return STEMTEX_ERROR_INTERNAL;
 }
 
 StemTeXRenderOutcomeCode outcome_from_error(StemTeXErrorCode code) {
@@ -116,16 +118,6 @@ std::string narrow_utf8(const std::wstring &s) {
   if (n <= 0) throw std::runtime_error("WideCharToMultiByte failed");
   std::string out(n, '\0');
   WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), out.data(), n, nullptr, nullptr);
-  return out;
-}
-
-std::string quote_cmd_arg(const std::string &s) {
-  std::string out = "\"";
-  for (char c : s) {
-    if (c == '"') out += "\\\"";
-    else out += c;
-  }
-  out += "\"";
   return out;
 }
 
@@ -239,11 +231,24 @@ std::vector<wchar_t> environment_with_lifetime_handle(const std::vector<wchar_t>
 }
 
 std::string slash_path(const fs::path &p) {
-  return p.generic_string();
+  return p.generic_u8string();
 }
 
 std::string path_utf8(const fs::path &p) {
   return narrow_utf8(path_to_wstring(p));
+}
+
+void ensure_directory(const fs::path &p) {
+  std::error_code error;
+  fs::create_directories(p, error);
+  if (error) {
+    throw ApiException(STEMTEX_ERROR_FILESYSTEM,
+                       "Cannot create directory: " + path_utf8(p) + " (error " + std::to_string(error.value()) + ")");
+  }
+}
+
+fs::path absolute_utf8(const char *path) {
+  return fs::absolute(fs::u8path(path));
 }
 
 fs::path local_app_data_root() {
@@ -268,16 +273,23 @@ bool has_file_with_prefix_suffix(const fs::path &dir, const std::wstring &prefix
   return false;
 }
 
-void write_text_file(const fs::path &p, const std::string &text) {
-  fs::create_directories(p.parent_path());
+void write_file(const fs::path &p, const char *bytes, size_t size) {
+  ensure_directory(p.parent_path());
   std::ofstream f(p, std::ios::binary);
-  if (!f) throw std::runtime_error("Cannot write file: " + p.string());
-  f.write(text.data(), (std::streamsize)text.size());
+  if (f) {
+    if (size) f.write(bytes, static_cast<std::streamsize>(size));
+    f.close();
+  }
+  if (!f) throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Cannot write complete file: " + path_utf8(p));
+}
+
+void write_text_file(const fs::path &p, const std::string &text) {
+  write_file(p, text.data(), text.size());
 }
 
 std::vector<uint8_t> read_file(const fs::path &p) {
   std::ifstream f(p, std::ios::binary);
-  if (!f) throw std::runtime_error("Cannot read file: " + p.string());
+  if (!f) throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Cannot read file: " + path_utf8(p));
   return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
@@ -296,34 +308,18 @@ void replace_all(std::string &text, const std::string &from, const std::string &
 }
 
 void write_file(const fs::path &p, const std::vector<uint8_t> &bytes) {
-  fs::create_directories(p.parent_path());
-  std::ofstream f(p, std::ios::binary);
-  if (!f) throw std::runtime_error("Cannot write file: " + p.string());
-  f.write(reinterpret_cast<const char *>(bytes.data()), (std::streamsize)bytes.size());
+  write_file(p, reinterpret_cast<const char *>(bytes.data()), bytes.size());
 }
 
 std::vector<uint8_t> read_file_range(const fs::path &p, uint64_t start, uint64_t end) {
-  if (end <= start) throw std::runtime_error("No new XDV bytes available: " + p.string());
+  if (end <= start) throw ApiException(STEMTEX_ERROR_FILESYSTEM, "No new XDV bytes available: " + path_utf8(p));
   std::vector<uint8_t> out((size_t)(end - start));
   std::ifstream f(p, std::ios::binary);
-  if (!f) throw std::runtime_error("Cannot read file: " + p.string());
+  if (!f) throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Cannot read file: " + path_utf8(p));
   f.seekg((std::streamoff)start, std::ios::beg);
   f.read(reinterpret_cast<char *>(out.data()), (std::streamsize)out.size());
-  if ((size_t)f.gcount() != out.size()) throw std::runtime_error("Short read: " + p.string());
+  if ((size_t)f.gcount() != out.size()) throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Short read: " + path_utf8(p));
   return out;
-}
-
-size_t find_byte(const std::vector<uint8_t> &b, uint8_t value, size_t start = 0) {
-  auto it = std::find(b.begin() + (std::ptrdiff_t)start, b.end(), value);
-  if (it == b.end()) return std::string::npos;
-  return (size_t)std::distance(b.begin(), it);
-}
-
-size_t rfind_byte(const std::vector<uint8_t> &b, uint8_t value) {
-  for (size_t i = b.size(); i > 0; --i) {
-    if (b[i - 1] == value) return i - 1;
-  }
-  return std::string::npos;
 }
 
 void append_be32(std::vector<uint8_t> &out, int32_t v) {
@@ -351,12 +347,19 @@ struct XdvParts {
 
 using FontDefMap = std::map<uint32_t, std::vector<uint8_t>>;
 
-void collect_fontdefs_from_bytes(const std::vector<uint8_t> &xdv, FontDefMap &fontdefs) {
+struct XdvPageChain {
+  uint32_t last_bop = std::numeric_limits<uint32_t>::max();
+  int page_count = 0;
+};
+
+void scan_xdv(const std::vector<uint8_t> &xdv, FontDefMap &fontdefs,
+              XdvPageChain *pages = nullptr, uint64_t offset = 0) {
   constexpr uint8_t SET1 = 128;
   constexpr uint8_t SET_RULE = 132;
   constexpr uint8_t PUT1 = 133;
   constexpr uint8_t PUT_RULE = 137;
   constexpr uint8_t BOP = 139;
+  constexpr uint8_t EOP = 140;
   constexpr uint8_t RIGHT1 = 143;
   constexpr uint8_t W0 = 147;
   constexpr uint8_t W1 = 148;
@@ -383,10 +386,11 @@ void collect_fontdefs_from_bytes(const std::vector<uint8_t> &xdv, FontDefMap &fo
   constexpr uint16_t XDV_FLAG_EMBOLDEN = 0x4000;
 
   size_t pos = 0;
+  bool page_open = false;
   while (pos < xdv.size()) {
     size_t start = pos;
     uint8_t op = xdv[pos++];
-    if (op <= 127 || (op >= 171 && op <= 234) || op == 138 || op == 140 || op == 141 || op == 142 ||
+    if (op <= 127 || (op >= 171 && op <= 234) || op == 138 || op == 141 || op == 142 ||
         op == W0 || op == X0 || op == Y0 || op == Z0 || op == 250 || op == 251) {
       continue;
     }
@@ -397,7 +401,18 @@ void collect_fontdefs_from_bytes(const std::vector<uint8_t> &xdv, FontDefMap &fo
     } else if (op >= PUT1 && op <= 136) {
       pos += (size_t)(op - PUT1 + 1);
     } else if (op == BOP) {
+      if (pages) {
+        if (page_open || read_be_uint(xdv, pos + 40, 4) != pages->last_bop) {
+          throw std::runtime_error("Invalid XDV page chain");
+        }
+        pages->last_bop = static_cast<uint32_t>(offset + start);
+        page_open = true;
+      }
       pos += 44;
+    } else if (op == EOP) {
+      if (pages && !page_open) throw std::runtime_error("XDV page end without a page beginning");
+      if (pages) ++pages->page_count;
+      page_open = false;
     } else if (op >= RIGHT1 && op <= 146) {
       pos += (size_t)(op - RIGHT1 + 1);
     } else if (op >= W1 && op <= 151) {
@@ -427,10 +442,12 @@ void collect_fontdefs_from_bytes(const std::vector<uint8_t> &xdv, FontDefMap &fo
       if (pos > xdv.size()) throw std::runtime_error("Malformed XDV font definition");
       fontdefs[id] = std::vector<uint8_t>(xdv.begin() + (std::ptrdiff_t)start, xdv.begin() + (std::ptrdiff_t)pos);
     } else if (op == PRE) {
+      if (pages && offset + start != 0) throw std::runtime_error("Unexpected XDV preamble");
       if (pos + 14 > xdv.size()) throw std::runtime_error("Malformed XDV preamble");
       uint32_t comment_len = xdv[pos + 13];
       pos += 14 + comment_len;
     } else if (op == POST || op == POST_POST) {
+      if (pages) throw std::runtime_error("Unexpected live XDV postamble");
       break;
     } else if (op == XDV_NATIVE_FONT_DEF) {
       uint32_t id = read_be_uint(xdv, pos, 4);
@@ -462,67 +479,72 @@ void collect_fontdefs_from_bytes(const std::vector<uint8_t> &xdv, FontDefMap &fo
     }
     if (pos > xdv.size()) throw std::runtime_error("Malformed XDV while scanning font definitions");
   }
-}
-
-std::vector<uint8_t> merged_fontdefs(const XdvParts &parts, const std::vector<uint8_t> &xdv_body) {
-  FontDefMap fontdefs;
-  collect_fontdefs_from_bytes(parts.fontdefs, fontdefs);
-  collect_fontdefs_from_bytes(xdv_body, fontdefs);
-  std::vector<uint8_t> merged;
-  for (const auto &entry : fontdefs) merged.insert(merged.end(), entry.second.begin(), entry.second.end());
-  return merged;
+  if (page_open) throw std::runtime_error("Incomplete XDV page");
 }
 
 XdvParts read_xdv_parts(const fs::path &xdv_path) {
   auto xdv = read_file(xdv_path);
-  size_t post = rfind_byte(xdv, 248);
-  if (post == std::string::npos) throw std::runtime_error("No XDV postamble: " + xdv_path.string());
-  size_t postpost = find_byte(xdv, 249, post);
-  if (postpost == std::string::npos) throw std::runtime_error("No XDV post_post: " + xdv_path.string());
-  if (post + 29 > postpost) throw std::runtime_error("Malformed XDV postamble: " + xdv_path.string());
+  size_t end = xdv.size();
+  while (end > 0 && xdv[end - 1] == 223) --end;
+  if (end < 6 || xdv.size() - end < 4 || xdv[end - 1] != 7 || xdv[end - 6] != 249) {
+    throw std::runtime_error("No valid XDV post_post: " + path_utf8(xdv_path));
+  }
+  size_t postpost = end - 6;
+  size_t post = read_be_uint(xdv, postpost + 1, 4);
+  if (post > postpost || postpost - post < 29 || xdv[post] != 248) {
+    throw std::runtime_error("Malformed XDV postamble: " + path_utf8(xdv_path));
+  }
   XdvParts parts;
   parts.fontdefs.assign(xdv.begin() + (std::ptrdiff_t)(post + 29), xdv.begin() + (std::ptrdiff_t)postpost);
   return parts;
 }
 
-size_t find_first_bop(const std::vector<uint8_t> &b, const std::string &label) {
-  size_t pos = find_byte(b, 139);
-  if (pos == std::string::npos) throw std::runtime_error("No BOP found in " + label);
-  return pos;
-}
-
-size_t finalize_xdv_body(const std::vector<uint8_t> &xdv_body, const fs::path &out_path,
-                         const XdvParts &parts, int page_count, uint64_t last_bop) {
-  if (xdv_body.empty() || xdv_body[0] != 247) throw std::runtime_error("Expected full XDV body");
-  std::vector<uint8_t> out = xdv_body;
-  if (page_count < 0 || page_count > std::numeric_limits<uint16_t>::max()) {
+std::vector<uint8_t> xdv_postamble(uint64_t body_size, const XdvPageChain &pages, const FontDefMap &fonts) {
+  if (pages.page_count < 0 || pages.page_count > std::numeric_limits<uint16_t>::max()) {
     throw std::runtime_error("XDV page count exceeds 16-bit postamble limit");
   }
-  if (last_bop > (uint64_t)std::numeric_limits<int32_t>::max()) {
+  if (pages.last_bop > (uint64_t)std::numeric_limits<int32_t>::max()) {
     throw std::runtime_error("XDV BOP offset exceeds 32-bit postamble limit");
   }
-  if (out.size() > (size_t)std::numeric_limits<int32_t>::max()) {
+  if (body_size > (uint64_t)std::numeric_limits<int32_t>::max()) {
     throw std::runtime_error("XDV postamble offset exceeds 32-bit postamble limit");
   }
-  int32_t post_offset = static_cast<int32_t>(out.size());
+  std::vector<uint8_t> out;
   out.push_back(248);
-  append_be32(out, static_cast<int32_t>(last_bop));
+  append_be32(out, static_cast<int32_t>(pages.last_bop));
   append_be32(out, 25400000);
   append_be32(out, 473628672);
   append_be32(out, 1000);
   append_be32(out, 0x1d200000);
   append_be32(out, 0x1d200000);
   append_be16(out, 20);
-  append_be16(out, static_cast<uint16_t>(page_count));
-  std::vector<uint8_t> fontdefs = merged_fontdefs(parts, xdv_body);
-  out.insert(out.end(), fontdefs.begin(), fontdefs.end());
+  append_be16(out, static_cast<uint16_t>(pages.page_count));
+  for (const auto &font : fonts) out.insert(out.end(), font.second.begin(), font.second.end());
   out.push_back(249);
-  append_be32(out, post_offset);
+  append_be32(out, static_cast<int32_t>(body_size));
   out.push_back(7);
   out.insert(out.end(), {223, 223, 223, 223});
-  while (out.size() % 4 != 0) out.push_back(223);
-  write_file(out_path, out);
-  return out.size();
+  while ((body_size + out.size()) % 4 != 0) out.push_back(223);
+  return out;
+}
+
+uint64_t write_xdv_snapshot(const fs::path &path, const std::vector<uint8_t> &body,
+                            uint64_t body_offset, const std::vector<uint8_t> &postamble) {
+  auto mode = std::ios::in | std::ios::out | std::ios::binary;
+  if (body_offset == 0) mode |= std::ios::trunc;
+  std::fstream output(path, mode);
+  if (output) {
+    output.seekp(static_cast<std::streamoff>(body_offset));
+    output.write(reinterpret_cast<const char *>(body.data()), static_cast<std::streamsize>(body.size()));
+    output.write(reinterpret_cast<const char *>(postamble.data()), static_cast<std::streamsize>(postamble.size()));
+    output.close();
+  }
+  if (!output) {
+    throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Cannot write complete XDV snapshot: " + path_utf8(path));
+  }
+  uint64_t final_size = body_offset + body.size() + postamble.size();
+  if (body_offset) fs::resize_file(path, final_size);
+  return final_size;
 }
 
 class ChildProcess {
@@ -763,8 +785,21 @@ constexpr double kDefaultFontSizePt = 10.0;
 constexpr double kMinFontSizePt = 1.0;
 constexpr double kMaxFontSizePt = 200.0;
 
-constexpr const char *kDefaultWorkerTemplate = R"STEMTEX_WORKER(\input{@@STEMTEX_PREAMBLE@@}
+constexpr const char *kDefaultWorkerTemplate = R"STEMTEX_WORKER(\def\stemtexreadpath#1#2{%
+  \begingroup
+  \endlinechar=-1
+  \readline#1 to#2%
+  \global\let#2=#2%
+  \endgroup
+}%
+\newread\stemtexprofilefile
+\openin\stemtexprofilefile=stemtex-profile-path.txt\relax
+\stemtexreadpath\stemtexprofilefile\stemtexprofilepath
+\closein\stemtexprofilefile
+\input{\stemtexprofilepath}
 \newcount\snippetcount
+\newcount\stemtexiflevel
+\newcount\stemtexgrouplevel
 \newdimen\stemtexfontsize
 \newdimen\stemtexbaselineskip
 \newif\ifstemtexcheckpointed
@@ -803,33 +838,47 @@ constexpr const char *kDefaultWorkerTemplate = R"STEMTEX_WORKER(\input{@@STEMTEX
   \fi
   \ifx\snippetHsize\workerstopline
     \typeout{WORKER_STOPPED}%
+    \let\stemtexnext\relax
   \else
-    \read16 to\stemtexfontsizeline
-    \read16 to\requestfile
-    \scrollmode
-    \begin{preview}%
-      \begin{minipage}{\snippetHsize}%
-        \hsize=\snippetHsize
-        \parindent=0pt
-        \begingroup
-        \stemtexresetfragmentstate
-        \stemtexfontsize=\stemtexfontsizeline
-        \stemtexbaselineskip=1.2\stemtexfontsize
-        \normalfont\fontsize{\the\stemtexfontsize}{\the\stemtexbaselineskip}\selectfont\normalcolor
-        \input\requestfile
-        \par
-        \endgroup
-      \end{minipage}%
-    \end{preview}%
-    \typeout{WORKER_DONE:\the\snippetcount}%
-    \ifstemtexcheckpointed\else
-      \stemtexcheckpointedtrue
-      \special{stemtex:checkpoint}%
-      \typeout{WORKER_BASELINE_READY}%
-    \fi
-    \errorstopmode
-    \workerloop
+    \let\stemtexnext\stemtexworkerrequest
   \fi
+  \stemtexnext
+}
+\def\stemtexworkerrequest{%
+  \read16 to\stemtexfontsizeline
+  \stemtexreadpath{16}\requestfile
+  \scrollmode
+  \begin{preview}%
+    \begin{minipage}{\snippetHsize}%
+      \hsize=\snippetHsize
+      \parindent=0pt
+      \begingroup
+      \stemtexresetfragmentstate
+      \stemtexfontsize=\stemtexfontsizeline
+      \stemtexbaselineskip=1.2\stemtexfontsize
+      \normalfont\fontsize{\the\stemtexfontsize}{\the\stemtexbaselineskip}\selectfont\normalcolor
+      \stemtexiflevel=\currentiflevel
+      \stemtexgrouplevel=\currentgrouplevel
+      \input{\requestfile}%
+      \edef\stemtexcurrentiflevel{\the\currentiflevel}%
+      \ifnum\stemtexcurrentiflevel=\stemtexiflevel\else
+        \errmessage{Unclosed TeX conditional in snippet}%
+      \fi
+      \ifnum\currentgrouplevel=\stemtexgrouplevel\else
+        \errmessage{Unbalanced TeX groups in snippet}%
+      \fi
+      \par
+      \endgroup
+    \end{minipage}%
+  \end{preview}%
+  \typeout{WORKER_DONE:\the\snippetcount}%
+  \ifstemtexcheckpointed\else
+    \stemtexcheckpointedtrue
+    \special{stemtex:checkpoint}%
+    \typeout{WORKER_BASELINE_READY}%
+  \fi
+  \errorstopmode
+  \workerloop
 }
 \workerloop
 \end{document}
@@ -859,46 +908,56 @@ fs::path xetexdaemon_exe(const RendererConfig &cfg) {
   return cfg.runtime_root / "bin" / "windows" / "xetexdaemon.exe";
 }
 
-std::string hosted_xetex_command(const RendererConfig &cfg, const std::string &xetex_command) {
-  return quote_cmd_arg(worker_host_exe(cfg).string()) + " -- " + xetex_command;
+std::wstring hosted_xetex_command(const RendererConfig &cfg, const std::wstring &xetex_command) {
+  return quote_cmd_arg_w(path_to_wstring(worker_host_exe(cfg))) + L" -- " + xetex_command;
 }
 
-std::wstring worker_command(const RendererConfig &cfg, const fs::path &out_dir) {
+std::wstring worker_command(const RendererConfig &cfg) {
   fs::path host = worker_host_exe(cfg);
   fs::path exe = xetexdaemon_exe(cfg);
-  fs::path worker = out_dir / "worker-template.tex";
-  std::string worker_arg = slash_path(worker);
   std::wostringstream cmd;
   cmd << quote_cmd_arg_w(path_to_wstring(host))
       << L" -- "
       << quote_cmd_arg_w(path_to_wstring(exe))
       << L" -fmt=xelatexdaemon --no-font-cache-refresh"
       << L" -jobname=worker-template -interaction=errorstopmode -no-pdf -flush-output-on-shipout"
-      << L" -output-directory=" << quote_cmd_arg_w(path_to_wstring(out_dir))
-      << L" " << quote_cmd_arg_w(widen_utf8(worker_arg));
+      << L" -output-directory=. worker-template.tex";
   return cmd.str();
 }
 
 void materialize_worker_template(const RendererConfig &cfg, const fs::path &out_dir) {
-  std::string text = cfg.worker_template.empty() ? std::string(kDefaultWorkerTemplate) : read_text_file(cfg.worker_template);
-  replace_all(text, "@@STEMTEX_PREAMBLE@@", slash_path(cfg.preamble_tex));
+  std::string text = kDefaultWorkerTemplate;
+  if (cfg.worker_template.empty()) {
+    write_text_file(out_dir / "stemtex-profile-path.txt", slash_path(cfg.preamble_tex) + "\n");
+  } else {
+    text = read_text_file(cfg.worker_template);
+    replace_all(text, "@@STEMTEX_PREAMBLE@@", slash_path(cfg.preamble_tex));
+  }
   write_text_file(out_dir / "worker-template.tex", text);
+}
+
+std::string xml_path(const fs::path &path) {
+  std::string text = slash_path(path);
+  replace_all(text, "&", "&amp;");
+  replace_all(text, "<", "&lt;");
+  replace_all(text, ">", "&gt;");
+  return text;
 }
 
 void write_fontconfig_config(const RendererConfig &cfg) {
   fs::path conf_dir = cfg.fontconfig_conf_root;
   fs::path cache_dir = cfg.fontconfig_cache_root;
-  fs::create_directories(conf_dir / "conf.d");
-  fs::create_directories(cache_dir);
+  ensure_directory(conf_dir / "conf.d");
+  ensure_directory(cache_dir);
 
   std::ostringstream fonts;
   fonts << "<?xml version=\"1.0\"?>\n"
         << "<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n"
         << "<fontconfig>\n"
         << "  <dir>C:/Windows/fonts</dir>\n"
-        << "  <dir>" << slash_path(cfg.texmf_root / "texmf-dist" / "fonts" / "opentype") << "</dir>\n"
-        << "  <dir>" << slash_path(cfg.texmf_root / "texmf-dist" / "fonts" / "truetype") << "</dir>\n"
-        << "  <cachedir>" << slash_path(cache_dir) << "</cachedir>\n"
+        << "  <dir>" << xml_path(cfg.texmf_root / "texmf-dist" / "fonts" / "opentype") << "</dir>\n"
+        << "  <dir>" << xml_path(cfg.texmf_root / "texmf-dist" / "fonts" / "truetype") << "</dir>\n"
+        << "  <cachedir>" << xml_path(cache_dir) << "</cachedir>\n"
         << "  <include ignore_missing=\"yes\">conf.d</include>\n"
         << "  <config><rescan><int>30</int></rescan></config>\n"
         << "</fontconfig>\n";
@@ -944,6 +1003,7 @@ std::vector<wchar_t> worker_environment(const RendererConfig &cfg) {
       {L"TEXFONTMAPS", fontmaps},
       {L"WEB2C", path_to_wstring(cfg.texmf_root / "texmf-dist" / "web2c")},
       {L"W32TEX", path_to_wstring(cfg.runtime_root)},
+      {L"command_line_encoding", L"utf8"},
   };
   fs::path icu = bin / "icu-data";
   if (has_file_with_prefix_suffix(icu, L"icudt", L"l.dat")) env[L"ICU_DATA"] = path_to_wstring(icu);
@@ -1032,6 +1092,12 @@ std::map<std::wstring, std::wstring> runtime_environment_overrides(const Rendere
   return env;
 }
 
+struct UnloadLibrary {
+  void operator()(HMODULE module) const noexcept { FreeLibrary(module); }
+};
+
+using LibraryHandle = std::unique_ptr<std::remove_pointer_t<HMODULE>, UnloadLibrary>;
+
 class DvipdfmxDaemon {
  public:
   using ApiFn = int(__cdecl *)(int, char **);
@@ -1054,17 +1120,15 @@ class DvipdfmxDaemon {
     fs::path dll_path = cfg.runtime_root / "bin" / "windows" / "dvipdfmxdaemon.dll";
     if (!fs::exists(dll_path)) throw std::runtime_error("dvipdfmxdaemon.dll missing");
     env_scope_ = std::make_unique<ScopedEnvironment>(env_);
-    dll_ = LoadLibraryW(dll_path.wstring().c_str());
+    dll_.reset(LoadLibraryW(dll_path.wstring().c_str()));
     if (!dll_) throw std::runtime_error("LoadLibrary dvipdfmxdaemon.dll failed: " + std::to_string(GetLastError()));
-    init_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_, "dvipdfmxdaemon_init"));
-    convert_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_, "dvipdfmxdaemon_convert"));
-    shutdown_ = reinterpret_cast<ShutdownFn>(GetProcAddress(dll_, "dvipdfmxdaemon_shutdown"));
-    last_issue_flags_ = reinterpret_cast<IssueFlagsFn>(GetProcAddress(dll_, "dvipdfmxdaemon_last_issue_flags"));
+    init_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_.get(), "dvipdfmxdaemon_init"));
+    convert_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_.get(), "dvipdfmxdaemon_convert"));
+    shutdown_ = reinterpret_cast<ShutdownFn>(GetProcAddress(dll_.get(), "dvipdfmxdaemon_shutdown"));
+    last_issue_flags_ = reinterpret_cast<IssueFlagsFn>(GetProcAddress(dll_.get(), "dvipdfmxdaemon_last_issue_flags"));
     last_issue_message_ =
-        reinterpret_cast<IssueMessageFn>(GetProcAddress(dll_, "dvipdfmxdaemon_last_issue_message"));
+        reinterpret_cast<IssueMessageFn>(GetProcAddress(dll_.get(), "dvipdfmxdaemon_last_issue_message"));
     if (!init_ || !convert_ || !shutdown_) {
-      FreeLibrary(dll_);
-      dll_ = nullptr;
       throw std::runtime_error("dvipdfmxdaemon.dll does not export hot-start API");
     }
 
@@ -1072,7 +1136,11 @@ class DvipdfmxDaemon {
     std::vector<char *> av;
     for (auto &arg : args) av.push_back(arg.data());
     int code = init_((int)av.size(), av.data());
-    if (code != 0) throw std::runtime_error("dvipdfmxdaemon_init returned " + std::to_string(code));
+    if (code != 0) {
+      const char *message = last_issue_message_ ? last_issue_message_() : nullptr;
+      throw ApiException(STEMTEX_ERROR_XDVIPDFMX, "dvipdfmxdaemon_init returned " + std::to_string(code) +
+                                                  (message && *message ? ": " + std::string(message) : ""));
+    }
   }
 
   DvipdfmxDaemon(const DvipdfmxDaemon &) = delete;
@@ -1084,7 +1152,7 @@ class DvipdfmxDaemon {
         if (shutdown_) {
           shutdown_();
         }
-        FreeLibrary(dll_);
+        dll_.reset();
       }
       env_scope_.reset();
     } catch (...) {
@@ -1113,8 +1181,6 @@ class DvipdfmxDaemon {
     std::vector<char *> av;
     for (auto &arg : args) av.push_back(arg.data());
     int code = convert_((int)av.size(), av.data());
-    if (code != 0 && code != 2) throw std::runtime_error("dvipdfmxdaemon_convert returned " + std::to_string(code));
-    if (!fs::exists(pdf_path)) throw std::runtime_error("dvipdfmxdaemon.dll did not write PDF: " + pdf_path.string());
     ConvertResult result;
     result.mode = "daemon-dll";
     result.return_code = code;
@@ -1123,6 +1189,10 @@ class DvipdfmxDaemon {
       const char *message = last_issue_message_();
       if (message) result.issue_message = message;
     }
+    if (code != 0 && code != 2) {
+      throw std::runtime_error("dvipdfmxdaemon_convert returned " + std::to_string(code) +
+                               (result.issue_message.empty() ? "" : ": " + result.issue_message));
+    }
     return result;
   }
 
@@ -1130,7 +1200,7 @@ class DvipdfmxDaemon {
   std::string program_arg_;
   std::map<std::wstring, std::wstring> env_;
   std::unique_ptr<ScopedEnvironment> env_scope_;
-  HMODULE dll_ = nullptr;
+  LibraryHandle dll_;
   ApiFn init_ = nullptr;
   ApiFn convert_ = nullptr;
   ShutdownFn shutdown_ = nullptr;
@@ -1156,15 +1226,13 @@ class DvisvgmDaemon {
     fs::path dll_path = cfg.runtime_root / "bin" / "windows" / "dvisvgmdaemon.dll";
     if (!fs::exists(dll_path)) throw std::runtime_error("dvisvgmdaemon.dll missing");
     env_scope_ = std::make_unique<ScopedEnvironment>(env_);
-    dll_ = LoadLibraryW(dll_path.wstring().c_str());
+    dll_.reset(LoadLibraryW(dll_path.wstring().c_str()));
     if (!dll_) throw std::runtime_error("LoadLibrary dvisvgmdaemon.dll failed: " + std::to_string(GetLastError()));
-    init_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_, "dvisvgmdaemon_init"));
-    convert_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_, "dvisvgmdaemon_convert"));
-    shutdown_ = reinterpret_cast<ShutdownFn>(GetProcAddress(dll_, "dvisvgmdaemon_shutdown"));
-    last_error_ = reinterpret_cast<LastErrorFn>(GetProcAddress(dll_, "dvisvgmdaemon_last_error_message"));
+    init_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_.get(), "dvisvgmdaemon_init"));
+    convert_ = reinterpret_cast<ApiFn>(GetProcAddress(dll_.get(), "dvisvgmdaemon_convert"));
+    shutdown_ = reinterpret_cast<ShutdownFn>(GetProcAddress(dll_.get(), "dvisvgmdaemon_shutdown"));
+    last_error_ = reinterpret_cast<LastErrorFn>(GetProcAddress(dll_.get(), "dvisvgmdaemon_last_error_message"));
     if (!init_ || !convert_ || !shutdown_ || !last_error_) {
-      FreeLibrary(dll_);
-      dll_ = nullptr;
       throw std::runtime_error("dvisvgmdaemon.dll does not export hot-start API");
     }
 
@@ -1174,8 +1242,6 @@ class DvisvgmDaemon {
     int code = init_((int)av.size(), av.data());
     if (code != 0) {
       const char *message = last_error_();
-      FreeLibrary(dll_);
-      dll_ = nullptr;
       throw std::runtime_error(std::string("dvisvgmdaemon_init returned ") + std::to_string(code) +
                                (message && *message ? ": " + std::string(message) : ""));
     }
@@ -1190,7 +1256,7 @@ class DvisvgmDaemon {
         if (shutdown_) {
           shutdown_();
         }
-        FreeLibrary(dll_);
+        dll_.reset();
       }
       env_scope_.reset();
     } catch (...) {
@@ -1224,7 +1290,6 @@ class DvisvgmDaemon {
       throw std::runtime_error("dvisvgmdaemon_convert returned " + std::to_string(code) +
                                (result.error_message.empty() ? "" : ": " + result.error_message));
     }
-    if (!fs::exists(svg_path)) throw std::runtime_error("dvisvgmdaemon.dll did not write SVG: " + svg_path.string());
     return result;
   }
 
@@ -1232,14 +1297,14 @@ class DvisvgmDaemon {
   std::string program_arg_;
   std::map<std::wstring, std::wstring> env_;
   std::unique_ptr<ScopedEnvironment> env_scope_;
-  HMODULE dll_ = nullptr;
+  LibraryHandle dll_;
   ApiFn init_ = nullptr;
   ApiFn convert_ = nullptr;
   ShutdownFn shutdown_ = nullptr;
   LastErrorFn last_error_ = nullptr;
 };
 
-void run_sync(const std::string &command, const fs::path &cwd, const std::vector<wchar_t> &environment,
+void run_sync(const std::wstring &command, const fs::path &cwd, const std::vector<wchar_t> &environment,
               DWORD timeout_ms = 10000, bool attach_lifetime = false) {
   SECURITY_ATTRIBUTES sa{};
   sa.nLength = sizeof(sa);
@@ -1291,7 +1356,7 @@ void run_sync(const std::string &command, const fs::path &cwd, const std::vector
   si.hStdOutput = stdout_write;
   si.hStdError = stderr_write;
   PROCESS_INFORMATION pi{};
-  std::wstring cmd = widen_utf8(command);
+  std::wstring cmd = command;
   std::wstring cwdw = cwd.wstring();
   std::vector<wchar_t> child_environment;
   LPVOID env = environment.empty() ? nullptr : const_cast<wchar_t *>(environment.data());
@@ -1309,7 +1374,7 @@ void run_sync(const std::string &command, const fs::path &cwd, const std::vector
   close_handle(lifetime_read);
   if (!ok) {
     close_local_handles();
-    throw std::runtime_error("CreateProcess failed: " + std::to_string(create_err) + ": " + command);
+    throw std::runtime_error("CreateProcess failed: " + std::to_string(create_err) + ": " + narrow_utf8(command));
   }
 
   auto read_pipe = [](HANDLE h) {
@@ -1364,7 +1429,7 @@ void run_sync(const std::string &command, const fs::path &cwd, const std::vector
     close_local_handles();
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    throw std::runtime_error("Command timed out: " + command);
+    throw std::runtime_error("Command timed out: " + narrow_utf8(command));
   }
   close_handle(lifetime_write);
   DWORD code = 0;
@@ -1375,7 +1440,7 @@ void run_sync(const std::string &command, const fs::path &cwd, const std::vector
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
   if (code != 0) {
-    throw std::runtime_error("Command failed with code " + std::to_string(code) + ": " + command + "\nstdout:\n" +
+    throw std::runtime_error("Command failed with code " + std::to_string(code) + ": " + narrow_utf8(command) + "\nstdout:\n" +
                              stdout_text + "\nstderr:\n" + stderr_text);
   }
 }
@@ -1393,16 +1458,16 @@ XdvParts run_warmup(const RendererConfig &cfg) {
   fs::path warmup_dir = cfg.state_root / "warmup";
   std::error_code cleanup_ec;
   fs::remove_all(warmup_dir, cleanup_ec);
-  fs::create_directories(warmup_dir);
+  ensure_directory(warmup_dir);
   fs::path exe = xetexdaemon_exe(cfg);
   auto env = worker_environment(cfg);
   try {
-    std::ostringstream cmd;
-    cmd << quote_cmd_arg(exe.string()) << " -fmt=xelatexdaemon -no-pdf -interaction=nonstopmode -halt-on-error"
-        << " -output-directory=" << quote_cmd_arg(warmup_dir.string()) << " " << quote_cmd_arg(cfg.warmup_tex.string());
+    std::wostringstream cmd;
+    cmd << quote_cmd_arg_w(exe.wstring()) << L" -fmt=xelatexdaemon -no-pdf -interaction=nonstopmode -halt-on-error"
+        << L" -output-directory=" << quote_cmd_arg_w(warmup_dir.wstring()) << L" warmup.tex";
     run_sync(hosted_xetex_command(cfg, cmd.str()), cfg.profile_root, env, (DWORD)cfg.request_timeout_ms, true);
     fs::path temp_xdv = warmup_dir / "warmup.xdv";
-    if (!fs::exists(temp_xdv)) throw std::runtime_error("Warmup XDV was not written: " + temp_xdv.string());
+    if (!fs::exists(temp_xdv)) throw std::runtime_error("Warmup XDV was not written: " + path_utf8(temp_xdv));
     XdvParts parts = read_xdv_parts(temp_xdv);
     return parts;
   } catch (...) {
@@ -1561,17 +1626,17 @@ class ScopedProfileXdvMutex {
 
 void generate_daemon_format(RendererConfig &cfg, const fs::path &cache_root) {
   const fs::path parent = cache_root.parent_path();
-  const fs::path build_root = parent / (".building-" + cache_root.filename().string() + "-" + random_id());
+  const fs::path build_root = parent / (L".building-" + cache_root.filename().wstring() + L"-" + widen_utf8(random_id()));
   std::error_code cleanup_ec;
   try {
-    fs::create_directories(build_root);
+    ensure_directory(build_root);
     RendererConfig build_cfg = cfg;
     build_cfg.format_root = build_root;
     auto env = worker_environment(build_cfg);
-    std::ostringstream cmd;
-    cmd << quote_cmd_arg(xetexdaemon_exe(build_cfg).string())
-        << " -ini -etex -jobname=xelatexdaemon -interaction=nonstopmode -halt-on-error"
-        << " -output-directory=" << quote_cmd_arg(build_root.string()) << " xelatex.ini";
+    std::wostringstream cmd;
+    cmd << quote_cmd_arg_w(xetexdaemon_exe(build_cfg).wstring())
+        << L" -ini -etex -jobname=xelatexdaemon -interaction=nonstopmode -halt-on-error"
+        << L" -output-directory=. xelatex.ini";
     const DWORD timeout = (DWORD)std::max(90000, build_cfg.request_timeout_ms);
     run_sync(cmd.str(), build_root, env, timeout, false);
     if (!has_format_file(build_root)) {
@@ -1637,7 +1702,7 @@ void publish_profile_xdv_cache(const RendererConfig &cfg, const fs::path &cache_
   const fs::path generated = cfg.state_root / "warmup" / "warmup.xdv";
   const fs::path cache_xdv = cache_root / "warmup.xdv";
   const fs::path temporary = cache_root / (".warmup-" + random_id() + ".xdv");
-  fs::create_directories(cache_root);
+  ensure_directory(cache_root);
   write_file(temporary, read_file(generated));
   std::error_code ec;
   fs::remove(cache_xdv, ec);
@@ -1657,7 +1722,7 @@ XdvParts load_or_run_warmup(const RendererConfig &cfg,
   const std::string cache_key = profile_xdv_cache_key(cfg);
   const fs::path cache_root = profile_xdv_cache_root(cfg);
   const fs::path force_regenerate = cache_root / "force-regenerate";
-  fs::create_directories(cache_root.parent_path());
+  ensure_directory(cache_root.parent_path());
   ScopedProfileXdvMutex lock(cache_key);
 
   std::error_code ec;
@@ -1739,7 +1804,7 @@ void prepare_compatible_format(RendererConfig &cfg, StemTeXStartupProgressCallba
   const fs::path shipped_root = cfg.runtime_root / "texmf-var" / "web2c" / "xetex";
   const std::string cache_key = format_cache_key(cfg);
   const fs::path cache_root = daemon_format_cache_root(cfg);
-  fs::create_directories(cache_root.parent_path());
+  ensure_directory(cache_root.parent_path());
 
   if (has_format_file(cache_root)) {
     cfg.format_root = cache_root;
@@ -1776,7 +1841,7 @@ void regenerate_compatible_format(RendererConfig &cfg, const fs::path &failed_fo
                                   void *progress_user_data = nullptr) {
   const std::string cache_key = format_cache_key(cfg);
   const fs::path cache_root = daemon_format_cache_root(cfg);
-  fs::create_directories(cache_root.parent_path());
+  ensure_directory(cache_root.parent_path());
   ScopedFormatMutex lock(cache_key);
 
   const FormatFileStamp current_cache_stamp = format_file_stamp(cache_root);
@@ -1844,33 +1909,33 @@ RendererConfig config_from_api_common(const char *repo_root_utf8, const char *ru
   if (!runtime_root_utf8 || !*runtime_root_utf8) {
     throw ApiException(STEMTEX_ERROR_BAD_CONFIG, "runtime_root_utf8 is required");
   }
-  cfg.runtime_root = fs::absolute(runtime_root_utf8);
+  cfg.runtime_root = absolute_utf8(runtime_root_utf8);
   cfg.texmf_root = texmf_root_utf8 && *texmf_root_utf8
-                       ? fs::absolute(texmf_root_utf8)
+                       ? absolute_utf8(texmf_root_utf8)
                        : cfg.runtime_root;
   cfg.format_root = cfg.runtime_root / "texmf-var" / "web2c" / "xetex";
   if (!profile_root_utf8 || !*profile_root_utf8) {
     throw ApiException(STEMTEX_ERROR_BAD_CONFIG, "profile_root_utf8 is required");
   }
-  cfg.profile_root = fs::absolute(profile_root_utf8);
+  cfg.profile_root = absolute_utf8(profile_root_utf8);
   cfg.repo_root = repo_root_utf8 && *repo_root_utf8
-                      ? fs::absolute(repo_root_utf8)
+                      ? absolute_utf8(repo_root_utf8)
                       : cfg.profile_root;
   std::string instance_id = random_id();
   fs::path default_work_root = fs::temp_directory_path() / "stemtex-renderer" / instance_id;
   const bool has_custom_state_root = state_root_utf8 && *state_root_utf8;
-  fs::path state_base_root = has_custom_state_root ? fs::absolute(state_root_utf8) : default_work_root / "state";
+  fs::path state_base_root = has_custom_state_root ? absolute_utf8(state_root_utf8) : default_work_root / "state";
   cfg.state_root = state_base_root / ("instance-" + instance_id);
   cfg.fontconfig_conf_root = cfg.state_root / "fontconfig" / "conf";
   cfg.fontconfig_cache_root = has_custom_state_root
                                   ? state_base_root / "fontconfig" / "cache"
                                   : profile_fontconfig_cache_root(cfg);
   cfg.renders_root = renders_root_utf8 && *renders_root_utf8
-                          ? fs::absolute(renders_root_utf8)
+                          ? absolute_utf8(renders_root_utf8)
                           : default_work_root / "renders";
   cfg.warmup_tex = cfg.profile_root / "warmup.tex";
   if (worker_template_utf8 && *worker_template_utf8) {
-    cfg.worker_template = fs::absolute(worker_template_utf8);
+    cfg.worker_template = absolute_utf8(worker_template_utf8);
   }
   cfg.preamble_tex = cfg.profile_root / "preamble.tex";
   return cfg;
@@ -1898,10 +1963,10 @@ RendererConfig config_from_api(const StemTeXConfig *config) {
 std::string validate_config_text(const RendererConfig &cfg) {
   std::ostringstream out;
   auto require_file = [&](const fs::path &p, const char *label) {
-    if (!fs::exists(p)) out << label << " missing: " << p.string() << "\n";
+    if (!fs::exists(p)) out << label << " missing: " << path_utf8(p) << "\n";
   };
   auto require_dir = [&](const fs::path &p, const char *label) {
-    if (!fs::exists(p) || !fs::is_directory(p)) out << label << " missing: " << p.string() << "\n";
+    if (!fs::exists(p) || !fs::is_directory(p)) out << label << " missing: " << path_utf8(p) << "\n";
   };
   require_dir(cfg.runtime_root, "runtime root");
   require_dir(cfg.texmf_root, "texmf root");
@@ -1919,7 +1984,7 @@ std::string validate_config_text(const RendererConfig &cfg) {
   if (!cfg.worker_template.empty()) require_file(cfg.worker_template, "worker template");
   require_file(cfg.preamble_tex, "preamble tex");
   fs::path icu = cfg.runtime_root / "bin" / "windows" / "icu-data";
-  if (!has_file_with_prefix_suffix(icu, L"icudt", L"l.dat")) out << "ICU data missing: " << icu.string() << "\n";
+  if (!has_file_with_prefix_suffix(icu, L"icudt", L"l.dat")) out << "ICU data missing: " << path_utf8(icu) << "\n";
   return out.str();
 }
 
@@ -1928,12 +1993,31 @@ void validate_or_throw(const RendererConfig &cfg) {
   if (!diagnostics.empty()) throw ApiException(STEMTEX_ERROR_BAD_CONFIG, diagnostics);
 }
 
+class RendererOwnership {
+ public:
+  RendererOwnership() {
+    if (active_.exchange(true)) {
+      throw ApiException(STEMTEX_ERROR_WORKER_BUSY,
+                         "A native StemTeX renderer is already active in this process");
+    }
+  }
+
+  ~RendererOwnership() { active_.store(false); }
+  RendererOwnership(const RendererOwnership &) = delete;
+  RendererOwnership &operator=(const RendererOwnership &) = delete;
+
+ private:
+  // The hot converters share process-wide Kpathsea and execution state.
+  inline static std::atomic<bool> active_{false};
+};
+
 }  // namespace
 
 struct StemTeXRenderer {
-  explicit StemTeXRenderer(RendererConfig c, StemTeXStartupProgressCallback progress_callback = nullptr,
+  explicit StemTeXRenderer(RendererConfig c, std::shared_ptr<RendererOwnership> ownership,
+                           StemTeXStartupProgressCallback progress_callback = nullptr,
                            void *progress_user_data = nullptr)
-      : cfg(std::move(c)) {
+      : ownership(std::move(ownership)), cfg(std::move(c)) {
     snapshot_spare_target.store(cfg.spare_worker_count);
     publish_status(STEMTEX_STATUS_STARTING, STEMTEX_STAGE_REBUILDING);
     parts = load_or_run_warmup(cfg, progress_callback, progress_user_data);
@@ -1954,6 +2038,12 @@ struct StemTeXRenderer {
   }
 
   struct WorkerSlot {
+    ~WorkerSlot() {
+      child.stop();
+      std::error_code ec;
+      if (!root.empty()) fs::remove_all(root, ec);
+    }
+
     std::string name;
     fs::path live_out;
     fs::path root;
@@ -1970,7 +2060,9 @@ struct StemTeXRenderer {
     int last_wait_request = 0;
     int last_done_request = 0;
     int next_request = 0;
-    int xdv_page_count = 0;
+    XdvPageChain xdv_pages;
+    FontDefMap xdv_fonts;
+    uint64_t converter_body_size = 0;
     bool restored = false;
     bool wait_after_restore = false;
     bool baseline_ready = false;
@@ -2048,7 +2140,7 @@ struct StemTeXRenderer {
     slot->name = name;
     slot->root = cfg.state_root / "workers" / (name + "-" + random_id());
     slot->live_out = slot->root / "live";
-    fs::create_directories(slot->live_out);
+    ensure_directory(slot->live_out);
     materialize_worker_template(cfg, slot->live_out);
     slot->ready = false;
     slot->done = false;
@@ -2058,10 +2150,9 @@ struct StemTeXRenderer {
     slot->last_wait_request = 0;
     slot->last_done_request = 0;
     slot->next_request = 0;
-    slot->xdv_page_count = 0;
     slot->baseline_ready = false;
     WorkerSlot *raw = slot.get();
-    raw->child.start(worker_command(cfg, raw->live_out), raw->live_out, worker_env, [this, raw](const std::string &text) {
+    raw->child.start(worker_command(cfg), raw->live_out, worker_env, [this, raw](const std::string &text) {
       append_log(text);
       {
         std::lock_guard<std::mutex> lock(raw->mu);
@@ -2182,9 +2273,17 @@ struct StemTeXRenderer {
     lock.unlock();
     fs::path xdv_path = slot.live_out / "worker-template.xdv";
     slot.last_xdv_offset = fs::file_size(xdv_path);
+    auto warmup = read_file(xdv_path);
+    if (warmup.empty() || warmup[0] != 247) {
+      throw ApiException(STEMTEX_ERROR_WORKER_STARTUP, "Live worker warmup did not produce an XDV preamble");
+    }
+    scan_xdv(parts.fontdefs, slot.xdv_fonts);
+    scan_xdv(warmup, slot.xdv_fonts, &slot.xdv_pages);
+    if (slot.xdv_pages.page_count != 1) {
+      throw ApiException(STEMTEX_ERROR_WORKER_STARTUP, "Live worker warmup must produce exactly one XDV page");
+    }
     slot.last_done_request = std::max(slot.last_done_request, 1);
     slot.next_request = 1;
-    slot.xdv_page_count = 1;
   }
 
   void write_render_request_or_recover(WorkerSlot &slot, double width_pt, double font_size_pt, const fs::path &req_path) {
@@ -2349,7 +2448,7 @@ struct StemTeXRenderer {
   }
 
   bool worker_needs_rotation_locked(const WorkerSlot &slot) const {
-    return slot.xdv_page_count >= kWorkerMaxRenderableRequests ||
+    return slot.xdv_pages.page_count >= kWorkerMaxRenderableRequests ||
            slot.last_xdv_offset >= kWorkerMaxCumulativeXdvBytes;
   }
 
@@ -2398,7 +2497,14 @@ struct StemTeXRenderer {
 
   void keep_worker_after_recoverable_tex_error_locked(WorkerSlot &slot, int last_wait_request, const char *reason) {
     fs::path xdv_path = slot.live_out / "worker-template.xdv";
-    if (fs::exists(xdv_path)) slot.last_xdv_offset = fs::file_size(xdv_path);
+    std::error_code ec;
+    uint64_t size = fs::file_size(xdv_path, ec);
+    if (ec || size != slot.last_xdv_offset) {
+      // A checkpoint restores TeX state, but cannot remove pages already written to disk.
+      promote_spare_locked("snippet-error-changed-xdv");
+      update_status_after_worker_loss_locked();
+      return;
+    }
     if (last_wait_request > 0) {
       int old_next = slot.next_request;
       slot.next_request = std::max(0, last_wait_request - 1);
@@ -2646,6 +2752,15 @@ struct StemTeXRenderer {
     std::string id = random_id();
     fs::path render_dir = cfg.renders_root / id;
     fs::path req_path = render_dir / "requests" / "req1.tex";
+    struct RenderCleanup {
+      fs::path render_directory;
+      fs::path request_directory;
+      bool success = false;
+      ~RenderCleanup() {
+        std::error_code ignored;
+        if (!render_directory.empty()) fs::remove_all(success ? request_directory : render_directory, ignored);
+      }
+    } cleanup{cfg.delete_intermediates ? render_dir : fs::path{}, req_path.parent_path()};
     write_text_file(req_path, snippet);
 
     {
@@ -2740,36 +2855,81 @@ struct StemTeXRenderer {
     clear_active_request();
 
     fs::path xdv_path = slot.live_out / "worker-template.xdv";
-    uint64_t current_size = fs::file_size(xdv_path);
+    std::error_code size_error;
+    uint64_t current_size = fs::file_size(xdv_path, size_error);
+    if (size_error) {
+      promote_spare_locked("xdv-size-unavailable");
+      update_status_after_worker_loss_locked();
+      throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Cannot read live XDV size: " + path_utf8(xdv_path));
+    }
     if (current_size > (uint64_t)std::numeric_limits<int32_t>::max()) {
       promote_spare_locked("xdv-postamble-offset-limit");
       update_status_after_worker_loss_locked();
       throw ApiException(STEMTEX_ERROR_WORKER_RESTARTING,
                          "Live worker cumulative XDV exceeded the postamble offset limit; a replacement worker is being prepared");
     }
-    auto cumulative = read_file_range(xdv_path, 0, current_size);
-    auto delta = read_file_range(xdv_path, slot.last_xdv_offset, current_size);
-    uint64_t last_bop = slot.last_xdv_offset + find_first_bop(delta, xdv_path.string() + " delta");
-    if (last_bop > (uint64_t)std::numeric_limits<int32_t>::max()) {
-      promote_spare_locked("xdv-bop-offset-limit");
+    auto reject_page = [this](const std::string &detail) {
+      promote_spare_locked("xdv-invalid-page");
       update_status_after_worker_loss_locked();
-      throw ApiException(STEMTEX_ERROR_WORKER_RESTARTING,
-                         "Live worker XDV BOP offset exceeded the postamble limit; a replacement worker is being prepared");
+      throw ApiException(STEMTEX_ERROR_TEX_SNIPPET, "Expected exactly one complete XDV page: " + detail);
+    };
+    if (current_size <= slot.last_xdv_offset) reject_page("no new page");
+
+    uint64_t previous_size = slot.last_xdv_offset;
+    std::vector<uint8_t> delta;
+    try {
+      delta = read_file_range(xdv_path, previous_size, current_size);
+    } catch (const ApiException &) {
+      promote_spare_locked("xdv-read-failed");
+      update_status_after_worker_loss_locked();
+      throw;
     }
+    XdvPageChain pages = slot.xdv_pages;
+    try {
+      scan_xdv(delta, slot.xdv_fonts, &pages, previous_size);
+    } catch (const std::exception &e) {
+      reject_page(e.what());
+    }
+    int new_pages = pages.page_count - slot.xdv_pages.page_count;
+    if (new_pages != 1) {
+      reject_page("worker produced " + std::to_string(new_pages) + " pages");
+    }
+    slot.xdv_pages = pages;
     slot.last_xdv_offset = current_size;
 
     int request_no = ++slot.next_request;
-    int output_page_no = ++slot.xdv_page_count;
+    int output_page_no = pages.page_count;
     fs::path out_dir = render_dir / "out" / "live";
-    fs::create_directories(out_dir);
+    ensure_directory(out_dir);
     fs::path cumulative_path = out_dir / "snippet-1-cumulative.xdv";
     fs::path final_path = out_dir / "snippet-1-final.xdv";
     fs::path pdf_path = out_dir / "snippet-1.pdf";
     fs::path svg_path = out_dir / "snippet-1.svg";
-    write_file(cumulative_path, cumulative);
-
     int64_t finalize_start = now_ms();
-    size_t final_bytes = finalize_xdv_body(cumulative, final_path, parts, output_page_no, last_bop);
+    auto postamble = xdv_postamble(current_size, pages, slot.xdv_fonts);
+    uint64_t final_bytes;
+    if (cfg.delete_intermediates) {
+      // Keep one converter snapshot per worker. Its prefix is the validated live
+      // XDV body, so later requests can replace the old postamble with their new
+      // page bytes and a fresh postamble without copying the whole stream.
+      final_path = slot.live_out / "conversion.xdv";
+      std::error_code snapshot_error;
+      auto snapshot_size = fs::file_size(final_path, snapshot_error);
+      bool can_append = slot.converter_body_size == previous_size && !snapshot_error &&
+                        snapshot_size >= previous_size;
+      slot.converter_body_size = 0;
+      if (can_append) {
+        final_bytes = write_xdv_snapshot(final_path, delta, previous_size, postamble);
+      } else {
+        auto body = read_file_range(xdv_path, 0, current_size);
+        final_bytes = write_xdv_snapshot(final_path, body, 0, postamble);
+      }
+      slot.converter_body_size = current_size;
+    } else {
+      auto body = read_file_range(xdv_path, 0, current_size);
+      write_file(cumulative_path, body);
+      final_bytes = write_xdv_snapshot(final_path, body, 0, postamble);
+    }
     int64_t convert_start = now_ms();
     publish_status_and_counts_locked(STEMTEX_STATUS_RENDERING, STEMTEX_STAGE_CONVERTING);
     std::string page_range = std::to_string(output_page_no) + "-" + std::to_string(output_page_no);
@@ -2784,6 +2944,7 @@ struct StemTeXRenderer {
     std::string xdvipdfmx_issue_message;
     int dvisvgm_return_code = 0;
     std::string dvisvgm_error_message;
+    uint64_t output_bytes = 0;
     try {
       if (format == RenderFormat::Svg) {
         auto convert_result = svg_converter->convert(final_path, svg_path, page_number);
@@ -2797,6 +2958,11 @@ struct StemTeXRenderer {
         xdvipdfmx_issue_flags = convert_result.issue_flags;
         xdvipdfmx_issue_message = convert_result.issue_message;
       }
+      std::error_code output_error;
+      output_bytes = fs::file_size(output_path, output_error);
+      if (output_error || output_bytes == 0) {
+        throw std::runtime_error("Converter did not write a nonempty output: " + path_utf8(output_path));
+      }
     } catch (const std::exception &e) {
       publish_status_and_counts_locked(STEMTEX_STATUS_READY, STEMTEX_STAGE_IDLE);
       throw ApiException(format == RenderFormat::Svg ? STEMTEX_ERROR_DVISVGM : STEMTEX_ERROR_XDVIPDFMX, e.what());
@@ -2806,7 +2972,7 @@ struct StemTeXRenderer {
     std::ostringstream summary;
     summary << "{"
             << "\"outputFormat\":\"" << output_format << "\","
-            << "\"outputPath\":\"" << json_escape(output_path.string()) << "\","
+            << "\"outputPath\":\"" << json_escape(path_utf8(output_path)) << "\","
             << "\"renderMode\":\"cpp-dll-live-worker-latest-page\","
             << "\"pdfMode\":\"cpp-dll-live-worker-latest-page\","
             << "\"svgMode\":\"cpp-dll-live-worker-latest-page\","
@@ -2835,12 +3001,12 @@ struct StemTeXRenderer {
             << "\"convertMs\":" << (end - convert_start) << ","
             << "\"xdvipdfmxMs\":" << (format == RenderFormat::Svg ? 0 : (end - convert_start)) << ","
             << "\"dvisvgmMs\":" << (format == RenderFormat::Svg ? (end - convert_start) : 0) << ","
-            << "\"cumulativeXdvBytes\":" << cumulative.size() << ","
+            << "\"cumulativeXdvBytes\":" << current_size << ","
             << "\"newXdvBytes\":" << delta.size() << ","
             << "\"finalXdvBytes\":" << final_bytes << ","
-            << "\"outputBytes\":" << fs::file_size(output_path) << ","
-            << "\"pdfBytes\":" << (format == RenderFormat::Svg ? 0 : fs::file_size(pdf_path)) << ","
-            << "\"svgBytes\":" << (format == RenderFormat::Svg ? fs::file_size(svg_path) : 0) << ","
+            << "\"outputBytes\":" << output_bytes << ","
+            << "\"pdfBytes\":" << (format == RenderFormat::Svg ? 0 : output_bytes) << ","
+            << "\"svgBytes\":" << (format == RenderFormat::Svg ? output_bytes : 0) << ","
             << "\"workerRequest\":" << request_no << ","
             << "\"workerPage\":" << output_page_no << ","
             << "\"workerSlot\":\"" << json_escape(slot.name) << "\","
@@ -2849,13 +3015,6 @@ struct StemTeXRenderer {
             << "\"spareRebuilding\":" << (spare_rebuilding ? "true" : "false")
             << "}";
     write_text_file(render_dir / "out" / "summary.json", summary.str() + "\n");
-    if (cfg.delete_intermediates) {
-      std::error_code ec;
-      fs::remove(cumulative_path, ec);
-      fs::remove(final_path, ec);
-      fs::remove_all(render_dir / "requests", ec);
-    }
-
     RenderOutput result;
     result.request_id = id;
     result.output_path = output_path;
@@ -2867,6 +3026,7 @@ struct StemTeXRenderer {
     publish_status_and_counts_locked(STEMTEX_STATUS_READY, STEMTEX_STAGE_IDLE);
     set_last_error(STEMTEX_OK, "");
     set_last_outcome(result.outcome_code, result.issue_flags, result.outcome_message);
+    cleanup.success = true;
     return result;
   }
 
@@ -2874,7 +3034,7 @@ struct StemTeXRenderer {
     RenderOutput output = render_output(snippet, width_pt, font_size_pt, RenderFormat::Pdf);
     StemTeXRenderResult result{};
     result.request_id_utf8 = alloc_c_string(output.request_id);
-    result.pdf_path_utf8 = alloc_c_string(output.output_path.string());
+    result.pdf_path_utf8 = alloc_c_string(path_utf8(output.output_path));
     result.summary_json_utf8 = alloc_c_string(output.summary_json);
     result.outcome_code = output.outcome_code;
     result.issue_flags = output.issue_flags;
@@ -2882,6 +3042,7 @@ struct StemTeXRenderer {
     return result;
   }
 
+  std::shared_ptr<RendererOwnership> ownership;
   RendererConfig cfg;
   XdvParts parts;
   std::vector<wchar_t> worker_env;
@@ -2934,7 +3095,7 @@ RenderFormat render_format_from_api(StemTeXOutputFormat format) {
 StemTeXRenderOutputResult output_result_to_api(const RenderOutput &output) {
   StemTeXRenderOutputResult result{};
   result.request_id_utf8 = alloc_c_string(output.request_id);
-  result.output_path_utf8 = alloc_c_string(output.output_path.string());
+  result.output_path_utf8 = alloc_c_string(path_utf8(output.output_path));
   result.output_format_utf8 = alloc_c_string(output.output_format);
   result.summary_json_utf8 = alloc_c_string(output.summary_json);
   result.outcome_code = output.outcome_code;
@@ -2957,15 +3118,15 @@ STEMTEX_API StemTeXRenderer *stemtex_renderer_create_with_progress(
     notify_startup_progress(progress_callback, progress_user_data, STEMTEX_STARTUP_VALIDATING,
                             "Validating renderer configuration");
     RendererConfig cfg = config_from_api(config);
-    write_fontconfig_config(cfg);
+    auto ownership = std::make_shared<RendererOwnership>();
     validate_or_throw(cfg);
-    fs::create_directories(cfg.state_root);
-    fs::create_directories(cfg.renders_root);
+    write_fontconfig_config(cfg);
+    ensure_directory(cfg.renders_root);
     prepare_compatible_format(cfg, progress_callback, progress_user_data);
     const fs::path first_format_root = cfg.format_root;
     const FormatFileStamp first_format_stamp = format_file_stamp(first_format_root);
     try {
-      StemTeXRenderer *renderer = new StemTeXRenderer(cfg, progress_callback, progress_user_data);
+      StemTeXRenderer *renderer = new StemTeXRenderer(cfg, ownership, progress_callback, progress_user_data);
       if (error_code) *error_code = STEMTEX_OK;
       return renderer;
     } catch (const std::exception &e) {
@@ -2974,7 +3135,7 @@ STEMTEX_API StemTeXRenderer *stemtex_renderer_create_with_progress(
 
     regenerate_compatible_format(cfg, first_format_root, first_format_stamp,
                                  progress_callback, progress_user_data);
-    StemTeXRenderer *renderer = new StemTeXRenderer(cfg, progress_callback, progress_user_data);
+    StemTeXRenderer *renderer = new StemTeXRenderer(cfg, ownership, progress_callback, progress_user_data);
     if (error_code) *error_code = STEMTEX_OK;
     return renderer;
   } catch (const std::exception &e) {
@@ -3045,7 +3206,7 @@ STEMTEX_API int stemtex_renderer_render_pdf_bytes_with_font_size(
   if (!stemtex_renderer_render_with_font_size(renderer, snippet_utf8, width_pt, font_size_pt, target, error_code,
                                               error_utf8)) return 0;
   try {
-    auto bytes = read_file(target->pdf_path_utf8);
+    auto bytes = read_file(fs::u8path(target->pdf_path_utf8));
     pdf->data = static_cast<unsigned char *>(CoTaskMemAlloc(bytes.size()));
     if (!pdf->data && !bytes.empty()) throw ApiException(STEMTEX_ERROR_INTERNAL, "Cannot allocate PDF bytes");
     if (!bytes.empty()) std::memcpy(pdf->data, bytes.data(), bytes.size());
@@ -3152,7 +3313,7 @@ STEMTEX_API int stemtex_renderer_render_output_bytes_with_font_size(
   if (!stemtex_renderer_render_output_with_font_size(renderer, snippet_utf8, width_pt, font_size_pt, format, target,
                                                      error_code, error_utf8)) return 0;
   try {
-    auto file_bytes = read_file(target->output_path_utf8);
+    auto file_bytes = read_file(fs::u8path(target->output_path_utf8));
     bytes->data = static_cast<unsigned char *>(CoTaskMemAlloc(file_bytes.size()));
     if (!bytes->data && !file_bytes.empty()) throw ApiException(STEMTEX_ERROR_INTERNAL, "Cannot allocate output bytes");
     if (!file_bytes.empty()) std::memcpy(bytes->data, file_bytes.data(), file_bytes.size());
@@ -3345,7 +3506,7 @@ STEMTEX_API char *stemtex_renderer_runtime_version(StemTeXRenderer *renderer) {
     if (!renderer) return alloc_c_string("");
     fs::path version = renderer->cfg.runtime_root / "VERSION";
     if (fs::exists(version)) return alloc_c_string(read_text_file(version));
-    return alloc_c_string(renderer->cfg.runtime_root.string());
+    return alloc_c_string(path_utf8(renderer->cfg.runtime_root));
   } catch (...) {
     return alloc_c_string("");
   }
@@ -3358,7 +3519,7 @@ STEMTEX_API char *stemtex_renderer_profile_info_json(const char *profile_root_ut
     return nullptr;
   }
   try {
-    fs::path profile = fs::absolute(profile_root_utf8).lexically_normal();
+    fs::path profile = absolute_utf8(profile_root_utf8).lexically_normal();
     bool is_dir = fs::exists(profile) && fs::is_directory(profile);
     bool has_preamble = fs::exists(profile / "preamble.tex");
     bool has_warmup = fs::exists(profile / "warmup.tex");
@@ -3456,10 +3617,10 @@ STEMTEX_API int stemtex_refresh_font_cache(const char *runtime_root_utf8, const 
   }
   try {
     RendererConfig cfg;
-    cfg.runtime_root = fs::absolute(runtime_root_utf8);
+    cfg.runtime_root = absolute_utf8(runtime_root_utf8);
     cfg.texmf_root = cfg.runtime_root;
     cfg.format_root = cfg.runtime_root / "texmf-var" / "web2c" / "xetex";
-    cfg.profile_root = fs::absolute(profile_root_utf8);
+    cfg.profile_root = absolute_utf8(profile_root_utf8);
     cfg.repo_root = cfg.profile_root;
     fs::path stemtex_user_root = local_app_data_root() / "StemTeX";
     fs::path refresh_root = stemtex_user_root / "refresh";
@@ -3472,17 +3633,21 @@ STEMTEX_API int stemtex_refresh_font_cache(const char *runtime_root_utf8, const 
     cfg.request_timeout_ms = 90000;
     cfg.xdvipdfmx_timeout_ms = 90000;
     write_fontconfig_config(cfg);
-    if (!fs::exists(cfg.warmup_tex)) throw ApiException(STEMTEX_ERROR_BAD_CONFIG, "Warmup tex missing: " + cfg.warmup_tex.string());
+    if (!fs::exists(cfg.warmup_tex)) {
+      throw ApiException(STEMTEX_ERROR_BAD_CONFIG, "Warmup tex missing: " + path_utf8(cfg.warmup_tex));
+    }
     fs::path output_dir = cfg.profile_root;
-    fs::create_directories(output_dir);
+    ensure_directory(output_dir);
     auto env = worker_environment(cfg);
     fs::path exe = xetexdaemon_exe(cfg);
-    std::ostringstream cmd;
-    cmd << quote_cmd_arg(exe.string()) << " -fmt=xelatexdaemon -no-pdf -interaction=nonstopmode -halt-on-error"
-        << " -output-directory=" << quote_cmd_arg(output_dir.string()) << " " << quote_cmd_arg(cfg.warmup_tex.string());
+    std::wostringstream cmd;
+    cmd << quote_cmd_arg_w(exe.wstring()) << L" -fmt=xelatexdaemon -no-pdf -interaction=nonstopmode -halt-on-error"
+        << L" -output-directory=. warmup.tex";
     run_sync(hosted_xetex_command(cfg, cmd.str()), cfg.warmup_tex.parent_path(), env, 90000, true);
-    fs::path warmup_xdv = output_dir / (cfg.warmup_tex.stem().string() + ".xdv");
-    if (!fs::exists(warmup_xdv)) throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Warmup XDV was not written: " + warmup_xdv.string());
+    fs::path warmup_xdv = output_dir / "warmup.xdv";
+    if (!fs::exists(warmup_xdv)) {
+      throw ApiException(STEMTEX_ERROR_FILESYSTEM, "Warmup XDV was not written: " + path_utf8(warmup_xdv));
+    }
     if (error_code) *error_code = STEMTEX_OK;
     return 1;
   } catch (const std::exception &e) {

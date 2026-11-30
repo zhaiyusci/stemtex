@@ -10,6 +10,7 @@
 #include <functional>
 #include <iomanip>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -1201,6 +1202,7 @@ void write_text(const fs::path &path, const std::string &text) {
   std::ofstream stream(path, std::ios::binary | std::ios::trunc);
   if (!stream) throw ProfileException(STEMTEX_PROFILE_ERROR_FILESYSTEM, "Cannot write " + path_utf8(path));
   stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+  stream.close();
   if (!stream) throw ProfileException(STEMTEX_PROFILE_ERROR_FILESYSTEM, "Cannot finish writing " + path_utf8(path));
 }
 
@@ -1323,29 +1325,40 @@ int materialize_profile(const StemTeXProfileContext *context, const InternalProf
                            "Profile already exists: " + path_utf8(target));
   }
 
+  std::unique_ptr<char, decltype(&std::free)> result(nullptr, &std::free);
+  if (result_json_utf8) {
+    std::ostringstream json;
+    json << "{\"profilePath\":\"" << json_escape(path_utf8(target))
+         << "\",\"fingerprint\":\"" << generated.fingerprint << "\"}";
+    result.reset(copy_string(json.str()));
+    if (!result) {
+      throw ProfileException(STEMTEX_PROFILE_ERROR_INTERNAL, "Cannot allocate materialize result JSON");
+    }
+  }
+
   fs::path temporary = profiles_root / unique_temp_name();
-  while (fs::exists(temporary)) temporary = profiles_root / unique_temp_name();
-  fs::create_directory(temporary);
+  while (!fs::create_directory(temporary)) temporary = profiles_root / unique_temp_name();
   try {
     write_text(temporary / "preamble.tex", generated.preamble);
     write_text(temporary / "warmup.tex", generated.warmup);
     write_text(temporary / "profile.json", profile_manifest(spec, generated));
-    fs::rename(temporary, target);
+    std::error_code rename_error;
+    fs::rename(temporary, target, rename_error);
+    if (rename_error) {
+      std::error_code status_error;
+      if (fs::exists(target, status_error)) {
+        throw ProfileException(STEMTEX_PROFILE_ERROR_PROFILE_EXISTS,
+                               "Profile already exists: " + path_utf8(target));
+      }
+      throw fs::filesystem_error("Cannot publish profile", temporary, target, rename_error);
+    }
   } catch (...) {
     std::error_code ignored;
     fs::remove_all(temporary, ignored);
     throw;
   }
 
-  std::ostringstream result;
-  result << "{\"profilePath\":\"" << json_escape(path_utf8(target))
-         << "\",\"fingerprint\":\"" << generated.fingerprint << "\"}";
-  if (result_json_utf8) {
-    *result_json_utf8 = copy_string(result.str());
-    if (!*result_json_utf8) {
-      throw ProfileException(STEMTEX_PROFILE_ERROR_INTERNAL, "Cannot allocate materialize result JSON");
-    }
-  }
+  if (result_json_utf8) *result_json_utf8 = result.release();
   return 1;
 }
 

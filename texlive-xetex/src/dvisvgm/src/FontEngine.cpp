@@ -35,7 +35,36 @@
 #include "Unicode.hpp"
 #include "utility.hpp"
 
+#ifdef _WIN32
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#endif
+
 using namespace std;
+
+
+static FT_Error open_file_face (FT_Library library, const string &filename, FT_Long index,
+                               FT_Face *face, vector<FT_Byte> &bytes) {
+#ifdef _WIN32
+	if (any_of(filename.begin(), filename.end(), [](unsigned char c) {return c >= 128;})) {
+		// FreeType's filename entry point uses the narrow Windows code page.
+		ifstream input(filesystem::u8path(filename), ios::binary | ios::ate);
+		const streamoff size = input.tellg();
+		if (size <= 0 || size > numeric_limits<FT_Long>::max())
+			return FT_Err_Cannot_Open_Resource;
+		bytes.resize(static_cast<size_t>(size));
+		input.seekg(0);
+		if (!input.read(reinterpret_cast<char*>(bytes.data()), size))
+			return FT_Err_Cannot_Open_Resource;
+		return FT_New_Memory_Face(library, bytes.data(), static_cast<FT_Long>(size), index, face);
+	}
+#else
+	(void)bytes;
+#endif
+	return FT_New_Face(library, filename.c_str(), index, face);
+}
 
 
 /** Converts a floating point value to a 16.16 fixed point value. */
@@ -88,6 +117,8 @@ void FontEngine::reset () {
 		Message::estream(true) << "failed to release font\n";
 	_currentFace = nullptr;
 	_currentFont = nullptr;
+	// FreeType can read the backing bytes until FT_Done_Face returns.
+	vector<FT_Byte>().swap(_fontFileBytes);
 }
 
 
@@ -110,7 +141,7 @@ bool FontEngine::setFont (const string &fname, int fontindex, const CharMapID &c
 			}
 		}
 	}
-	else if (FT_New_Face(_library, fname.c_str(), fontindex, &_currentFace)) {
+	else if (open_file_face(_library, fname, fontindex, &_currentFace, _fontFileBytes)) {
 		Message::estream(true) << "can't read font file " << fname << '\n';
 		return false;
 	}
@@ -344,7 +375,8 @@ const char* FontEngine::getPSName () const {
 string FontEngine::getPSName (const string &fname) const {
 	string psname;
 	FT_Face face;
-	if (FT_New_Face(_library, fname.c_str(), 0, &face) == 0) {
+	vector<FT_Byte> fontFileBytes;
+	if (open_file_face(_library, fname, 0, &face, fontFileBytes) == 0) {
 		if (const char *ptr = FT_Get_Postscript_Name(face))
 			psname = ptr;
 		FT_Done_Face(face);

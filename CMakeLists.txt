@@ -99,6 +99,10 @@ if(STEMTEX_BUILD_GUI)
   ]])
 endif()
 
+if(MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+  include(cmake/install-msvc-runtime.cmake)
+endif()
+
 install(DIRECTORY gui/profiles/unicodemath/
   DESTINATION gui/profiles/unicodemath
   FILES_MATCHING

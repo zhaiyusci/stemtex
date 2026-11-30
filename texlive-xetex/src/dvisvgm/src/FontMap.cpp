@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <vector>
@@ -49,7 +50,7 @@ FontMap& FontMap::instance() {
  *  @param[in,out] includedFilesRef pointer to sequence of (nested) file paths currently being included
  *  @return true if file could be opened */
 bool FontMap::read (const string &fname, FontMap::Mode mode, vector<string> *includedFilesRef) {
-	ifstream ifs(fname);
+	ifstream ifs(std::filesystem::u8path(fname));
 	if (!ifs)
 		return false;
 

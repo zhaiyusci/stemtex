@@ -282,6 +282,7 @@ int main(int argc, char **argv) {
   config.enginePath = QFileInfo(args[4]).absoluteFilePath();
   config.stateRoot = QDir(args[5]).absolutePath();
   config.timeoutMs = 90000;
+  config.recordInputs = true;
   QDir().mkpath(config.stateRoot);
   const QString runRoot = QDir(config.stateRoot).filePath("run-" + QUuid::createUuid().toString(QUuid::WithoutBraces));
   const QString profilesRoot = QDir(runRoot).filePath("profiles");

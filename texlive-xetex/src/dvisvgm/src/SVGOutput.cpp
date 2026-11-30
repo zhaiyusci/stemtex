@@ -19,6 +19,9 @@
 *************************************************************************/
 
 #include <cmath>
+#ifdef _WIN32
+#include <filesystem>
+#endif
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -64,12 +67,28 @@ ostream& SVGOutput::getPageStream (int page, int numPages, const HashTriple &has
 	if (_zipLevel > 0)
 		_osptr = util::make_unique<ZLibOutputFileStream>(path.absolute(), ZLIB_GZIP, _zipLevel);
 	else
+#ifdef _WIN32
+		_osptr = util::make_unique<ofstream>(std::filesystem::u8path(path.absolute()));
+#else
 		_osptr = util::make_unique<ofstream>(path.absolute());
-	if (!_osptr)
+#endif
+	if (!*_osptr)
 		throw MessageException("can't open file "+path.shorterAbsoluteOrRelative()+" for writing");
 	return *_osptr;
 }
 
+
+void SVGOutput::finish () {
+	if (!_osptr)
+		return;
+	if (auto *file = dynamic_cast<ofstream*>(_osptr.get()))
+		file->close();
+	bool success = static_cast<bool>(*_osptr);
+	_osptr.reset();
+	_page = -1;
+	if (!success)
+		throw MessageException("could not finish writing SVG output");
+}
 
 /** Returns the path of the SVG file containing the given page number.
  *  @param[in] page number of current page

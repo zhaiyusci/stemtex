@@ -7,6 +7,11 @@
 #include <utility>
 #include <vector>
 
+extern "C" {
+#include <kpathsea/kpathsea.h>
+#include <kpathsea/knj.h>
+}
+
 #include "Color.hpp"
 #include "DVIActions.hpp"
 #include "DVIToSVG.hpp"
@@ -16,6 +21,7 @@
 #include "FontMap.hpp"
 #include "HyperlinkManager.hpp"
 #include "Message.hpp"
+#include "PdfSpecialHandler.hpp"
 #include "SpecialManager.hpp"
 #include "SVGOutput.hpp"
 #include "SVGTree.hpp"
@@ -112,6 +118,7 @@ void configure_process (const char *argv0) {
 	Message::LEVEL = Message::ERRORS | Message::WARNINGS;
 	Message::COLORIZE = false;
 
+	file_system_codepage = 65001; // CP_UTF8 matches the DLL and CLI path arguments.
 	FileFinder::init(argv0 ? argv0 : "dvisvgmdaemon", "dvisvgm", false);
 	(void)FileFinder::instance();
 	read_default_font_maps();
@@ -138,6 +145,8 @@ void reset_document_state () {
 	SpecialManager::instance().unregisterHandlers();
 	FontMap::instance().restore(g_default_font_map);
 	DVIToSVG::setProcessSpecials("", true);
+	if (auto *pdf = dynamic_cast<PdfSpecialHandler*>(SpecialManager::instance().findHandlerByName("pdf")))
+		pdf->rejectUnsupportedImages();
 }
 
 int convert_document (const ConvertOptions &options) {
@@ -158,8 +167,8 @@ int convert_document (const ConvertOptions &options) {
 	converter.setUserMessage("");
 	converter.convert(options.page);
 
-	if (!fs::exists(fs::u8path(options.output_path)))
-		throw std::runtime_error("dvisvgmdaemon did not write SVG output: " + options.output_path);
+	if (fs::file_size(fs::u8path(options.output_path)) == 0)
+		throw std::runtime_error("dvisvgmdaemon wrote an empty SVG: " + options.output_path);
 	return 0;
 }
 

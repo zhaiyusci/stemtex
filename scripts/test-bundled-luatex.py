@@ -10,10 +10,18 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
+def decode_tex_log(data):
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        # The Windows TeX recorder can write paths in the system ANSI code page.
+        return data.decode("mbcs" if os.name == "nt" else "utf-8", errors="replace")
+
+
 def recorded_inputs(recorder):
     cwd = recorder.parent
     paths = set()
-    for line in recorder.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in decode_tex_log(recorder.read_bytes()).splitlines():
         kind, _, value = line.partition(" ")
         if kind == "PWD":
             cwd = Path(value.strip('"'))
@@ -73,8 +81,8 @@ def verify(root, work):
         raise RuntimeError("No new LuaLaTeX format in the private cache")
     fonts = set()
     for index in state.rglob("luaotfload-names.lua.gz"):
-        with gzip.open(index, "rt", encoding="utf-8") as stream:
-            fonts.update(Path(p).resolve() for p in re.findall(r'\["fullpath"\]\s*=\s*"([^"]+)"', stream.read()))
+        with gzip.open(index, "rb") as stream:
+            fonts.update(Path(p).resolve() for p in re.findall(r'\["fullpath"\]\s*=\s*"([^"]+)"', decode_tex_log(stream.read())))
     for font in fonts:
         if any(part.lower() == "texmf-dist" for part in font.parts) and not font.is_relative_to(tree):
             raise RuntimeError(f"External TeX font in the new font index: {font}")

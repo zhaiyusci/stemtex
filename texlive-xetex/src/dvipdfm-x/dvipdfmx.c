@@ -62,6 +62,10 @@
 #include "dvipdfmx.h"
 #include "tt_aux.h"
 
+#if defined(WIN32) && !defined(MIKTEX)
+#include <kpathsea/knj.h>
+#endif
+
 #include "error.h"
 
 #if defined(LIBDPX)
@@ -770,6 +774,33 @@ cleanup_document_args (void)
   max_page_ranges = 0;
 }
 
+struct config_input {
+  FILE *file;
+  char *argv[3];
+  int argc;
+  struct config_input *previous;
+};
+
+static struct config_input *current_config_input;
+
+static void
+free_config_args (struct config_input *input)
+{
+  while (input->argc > 1) {
+    RELEASE(input->argv[--input->argc]);
+  }
+}
+
+static void
+close_config_input (void)
+{
+  struct config_input *input = current_config_input;
+  current_config_input = input->previous;
+  free_config_args(input);
+  MFCLOSE(input->file);
+  RELEASE(input);
+}
+
 static void
 read_config_file (const char *config)
 {
@@ -777,7 +808,7 @@ read_config_file (const char *config)
   char *option;
   FILE *fp;
   static char argv0[] = "config_file";
-  char *argv[3];
+  struct config_input *input;
 
   if (dpx_conf.verbose_level > 0)
     MESG("DPXCONFIG:");
@@ -789,10 +820,13 @@ read_config_file (const char *config)
     MESG("\n"); /* too ugly to have bare > at the end */
   }
 
-  argv[0] = argv0;
+  input = NEW(1, struct config_input);
+  input->file = fp;
+  input->argv[0] = argv0;
+  input->argc = 1;
+  input->previous = current_config_input;
+  current_config_input = input;
   while ((start = mfgets (work_buffer, WORK_BUFFER_SIZE, fp)) != NULL) {
-    int   argc = 1;
-
     end = work_buffer + strlen(work_buffer);
     skip_white (&start, end);
     if (start >= end)
@@ -800,28 +834,25 @@ read_config_file (const char *config)
     /* Build up an argument list as if it were passed on the command
        line */
     if ((option = parse_ident (&start, end))) {
-      argc = 2;
-      argv[1] = NEW (strlen(option)+2, char);
-      strcpy (argv[1]+1, option);
+      input->argv[1] = NEW (strlen(option)+2, char);
+      input->argc = 2;
+      strcpy (input->argv[1]+1, option);
       RELEASE (option);
-      *argv[1] = '-';
+      *input->argv[1] = '-';
       skip_white (&start, end);
       if (start < end) {
-        argc += 1;
         if (*start == '"') {
-          argv[2] = parse_c_string (&start, end);
+          input->argv[2] = parse_c_string (&start, end);
         }
         else
-          argv[2] = parse_ident (&start, end);
+          input->argv[2] = parse_ident (&start, end);
+        input->argc = 3;
       }
     }
-    do_args_second_pass (argc, argv, config, 0);
-    while (argc > 1) {
-      RELEASE (argv[--argc]);
-    }
+    do_args_second_pass (input->argc, input->argv, config, 0);
+    free_config_args(input);
   }
-  if (fp)
-    MFCLOSE(fp);
+  close_config_input();
 }
 
 void
@@ -882,7 +913,13 @@ error_cleanup (void)
   pdf_error_cleanup();
   if (pdf_filename) {
     if (pdf_get_output_file()) {
+#if defined(WIN32) && !defined(MIKTEX)
+      wchar_t *filename = get_wstring_from_mbstring(file_system_codepage, pdf_filename, NULL);
+      _wremove(filename);
+      RELEASE(filename);
+#else
       remove(pdf_filename);
+#endif
       fprintf(stderr, "\nOutput file removed.\n");
     } else {
       fprintf(stderr, "\nNo output PDF file written.\n");
@@ -1340,19 +1377,44 @@ int
 dvipdfmxdaemon_init (int argc, char *argv[])
 {
   const char *program_name = (argc > 0 && argv && argv[0]) ? argv[0] : "xdvipdfmxdaemon";
+  const int original_codepage = file_system_codepage;
+  volatile int paper_initialized = 0;
+  volatile int fontmaps_initialized = 0;
 
   DPX_TRACE("daemon_init: begin program=%s", program_name);
   if (daemon_defaults.initialized)
     return 0;
 
+  save_daemon_defaults();
+  dpx_exit_active = 1;
+  dpx_exit_code = 0;
+  dpx_clear_recoverable_issues();
+  if (setjmp(dpx_exit_env)) {
+    dpx_exit_active = 0;
+    while (current_config_input)
+      close_config_input();
+    cleanup_document_args();
+    if (fontmaps_initialized)
+      pdf_close_fontmaps();
+    if (paper_initialized)
+      paperdone();
+    restore_daemon_defaults();
+    file_system_codepage = original_codepage;
+    return dpx_exit_code;
+  }
+
+  /* The resident DLL receives UTF-8 argv from both StemTeX frontends. */
+  file_system_codepage = 65001; /* Windows CP_UTF8 */
   kpse_set_program_name(program_name, "dvipdfmx");
   my_name = "xdvipdfmx";
   opterr = 0;
 
   paperinit();
+  paper_initialized = 1;
   system_default();
 
   pdf_init_fontmaps();
+  fontmaps_initialized = 1;
   read_config_file(DPX_CONFIG_FILE);
 
   has_paper_option = 0;
@@ -1364,6 +1426,7 @@ dvipdfmxdaemon_init (int argc, char *argv[])
 
   save_daemon_defaults();
   daemon_defaults.initialized = 1;
+  dpx_exit_active = 0;
   DPX_TRACE("daemon_init: success");
   return 0;
 }
@@ -1373,11 +1436,18 @@ dvipdfmxdaemon_convert (int argc, char *argv[])
 {
   int code;
 
+  if (!daemon_defaults.initialized) {
+    code = dvipdfmxdaemon_init(1, argv);
+    if (code != 0)
+      return code;
+  }
   dpx_exit_active = 1;
   dpx_exit_code = 0;
   dpx_clear_recoverable_issues();
   if (setjmp(dpx_exit_env)) {
     dpx_exit_active = 0;
+    while (current_config_input)
+      close_config_input();
     cleanup_document_args();
     if (daemon_defaults.initialized)
       restore_daemon_defaults();
@@ -1386,14 +1456,6 @@ dvipdfmxdaemon_convert (int argc, char *argv[])
   }
 
   DPX_TRACE("daemon_convert: begin argc=%d", argc);
-  if (!daemon_defaults.initialized) {
-    code = dvipdfmxdaemon_init(1, argv);
-    if (code != 0) {
-      dpx_exit_active = 0;
-      DPX_TRACE("daemon_convert: init failed code=%d", code);
-      return code;
-    }
-  }
   code = dvipdfmxdaemon_convert_document(argc, argv);
   dpx_exit_active = 0;
   DPX_TRACE("daemon_convert: return code=%d", code);
@@ -1409,7 +1471,7 @@ dvipdfmxdaemon_last_issue_flags (void)
 const char *
 dvipdfmxdaemon_last_issue_message (void)
 {
-  return dpx_recoverable_issue_message();
+  return dpx_last_issue_message();
 }
 
 int

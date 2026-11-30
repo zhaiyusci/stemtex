@@ -474,6 +474,40 @@ fix_selfdir (string dir)
   return dir;
 }
 
+#ifdef WIN32
+/* argv[0] may already have been converted to UTF-8.  Search for the
+   executable without sending those bytes through the ANSI file APIs. */
+static wchar_t *
+search_program_path (const_string argv0, unsigned int codepage)
+{
+  DWORD flags = codepage == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+  int name_size = MultiByteToWideChar (codepage, flags, argv0, -1, NULL, 0);
+  wchar_t *name, *path;
+  DWORD path_size, length;
+
+  if (!name_size)
+    return NULL;
+  name = xmalloc (name_size * sizeof (wchar_t));
+  if (!MultiByteToWideChar (codepage, flags, argv0, -1, name, name_size)) {
+    free (name);
+    return NULL;
+  }
+  path_size = SearchPathW (NULL, name, L".exe", 0, NULL, NULL);
+  if (!path_size) {
+    free (name);
+    return NULL;
+  }
+  path = xmalloc (path_size * sizeof (wchar_t));
+  length = SearchPathW (NULL, name, L".exe", path_size, path, NULL);
+  free (name);
+  if (!length || length >= path_size) {
+    free (path);
+    return NULL;
+  }
+  return path;
+}
+#endif
+
 void
 kpathsea_set_program_name (kpathsea kpse,  const_string argv0,
                            const_string progname)
@@ -558,37 +592,39 @@ kpathsea_set_program_name (kpathsea kpse,  const_string argv0,
     }
   }
 
-  /* Win95 always gives the short filename for argv0, not the long one.
-     There is only this way to catch it. It makes all the kpse_selfdir
-     stuff useless for win32. */
   {
-    char short_path[PATH_MAX], path[PATH_MAX], *fp;
-#if !defined(__MINGW32__)
-    HANDLE hnd;
-    WIN32_FIND_DATA ffd;
-#endif
+    wchar_t *path = search_program_path (argv0, kpse->File_system_codepage);
+    wchar_t *fp;
+    string native_path;
+    DWORD long_size;
 
-    /* SearchPath() always gives back an absolute directory */
-    if (SearchPath(NULL, argv0, ".exe", PATH_MAX, short_path, &fp) == 0)
-        LIB_FATAL1("Can't determine where the executable %s is.\n", argv0);
-#if defined(__MINGW32__)
-    if (!win32_get_long_filename(short_path, path, sizeof(path))) {
-        LIB_FATAL1("This path points to an invalid file : %s\n", short_path);
+    if (!path && kpse->File_system_codepage != CP_UTF8)
+      path = search_program_path (argv0, CP_UTF8);
+    if (!path)
+      LIB_FATAL1 ("Can't determine where the executable %s is.\n", argv0);
+
+    /* Expand an 8.3 alias when present. SearchPathW already resolved the
+       file if a long name cannot be obtained from the filesystem. */
+    long_size = GetLongPathNameW (path, NULL, 0);
+    if (long_size) {
+      wchar_t *long_path = xmalloc (long_size * sizeof (wchar_t));
+      DWORD length = GetLongPathNameW (path, long_path, long_size);
+      if (length && length < long_size) {
+        free (path);
+        path = long_path;
+      } else {
+        free (long_path);
+      }
     }
-    /* slashify the dirname */
-    for (fp = path; fp && *fp; fp++)
-        if (IS_DIR_SEP(*fp)) *fp = DIR_SEP;
-#else /* !__MINGW32__ */
-    if (kpathsea_getlongpath(kpse, path, short_path, PATH_MAX) == 0)
-        FATAL1("Can't get long name for %s.\n", short_path);
-    if ((hnd = FindFirstFile(short_path, &ffd)) == INVALID_HANDLE_VALUE)
-        FATAL1("The following path points to an invalid file : %s\n", path);
-    FindClose(hnd);
-    /* dirname aleady slashified in WIN32 */
-#endif /* !__MINGW32__ */
-    /* sdir will be the directory of the executable, ie: c:/TeX/bin */
-    sdir = xdirname(path);
-    kpse->invocation_name = xstrdup(xbasename(path));
+    for (fp = path; *fp; fp++)
+      if (*fp == L'\\') *fp = DIR_SEP;
+
+    /* SELFAUTO variables are stored in the native environment encoding. */
+    native_path = get_mbstring_from_wstring (kpse->Win32_codepage, path, NULL);
+    sdir = xdirname (native_path);
+    kpse->invocation_name = xstrdup (xbasename (native_path));
+    free (native_path);
+    free (path);
   }
 
 #elif defined(__DJGPP__)

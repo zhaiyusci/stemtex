@@ -23,6 +23,7 @@ $patch = Join-Path $repo 'patches/luatex-dvi-flush-on-shipout.patch'
 $checkpointPatch = Join-Path $repo 'patches/luatex-inplace-recovery.patch'
 $harfbuzzPatch = Join-Path $repo 'patches/luatex-checkpoint-harfbuzz.patch'
 $checkpointSource = Join-Path $repo 'patches/luatex-checkpoint'
+$utf8Manifest = Join-Path $repo 'texlive-xetex/src/windows_mingw_wrapper/active-code-page-utf8.manifest'
 $originPath = Join-Path $BuildRoot 'source-origin.json'
 $configureIdentityPath = Join-Path $BuildRoot 'configure-inputs.json'
 foreach ($required in @($Bash, $MakeShell, (Join-Path $MingwRoot 'bin/gcc.exe'), $make)) {
@@ -160,6 +161,9 @@ if [[ "$stage" == Build ]]; then
     gcc -O2 -std=c11 -I"$repo/patches/luatex-checkpoint" \
       -c "$repo/patches/luatex-checkpoint/stemtex_checkpoint.c" \
       -o texk/web2c/stemtex-checkpoint.o
+    cp "$repo/texlive-xetex/src/windows_mingw_wrapper/active-code-page-utf8.manifest" texk/web2c/stemtex-utf8.manifest
+    printf '1 24 "stemtex-utf8.manifest"\n' >texk/web2c/stemtex-utf8.rc
+    (cd texk/web2c && windres -i stemtex-utf8.rc -o stemtex-utf8.o -O coff)
     checkpoint_flags='-export-dynamic -Wl,-Map,luahbtex.map'
     while IFS= read -r wrapped_symbol || [[ -n "$wrapped_symbol" ]]; do
       wrapped_symbol="${wrapped_symbol%$'\r'}"
@@ -173,8 +177,8 @@ if [[ "$stage" == Build ]]; then
     # The engine target avoids unrelated WEB programs. Upstream's explicit
     # luahbtex_DEPENDENCIES omits some archives that 'all' normally builds.
     "$make_path" -C texk/web2c -j "$jobs" SHELL="$make_shell" \
-      'EXTRA_luahbtex_DEPENDENCIES=libff.a libluamisc.a libluasocket.a libluaffi.a libmplibcore.a libunilib.a stemtex-checkpoint.o' \
-      'luahbtex_OBJECTS=$(nodist_luahbtex_OBJECTS) stemtex-checkpoint.o' \
+      'EXTRA_luahbtex_DEPENDENCIES=libff.a libluamisc.a libluasocket.a libluaffi.a libmplibcore.a libunilib.a stemtex-checkpoint.o stemtex-utf8.o' \
+      'luahbtex_OBJECTS=$(nodist_luahbtex_OBJECTS) stemtex-checkpoint.o stemtex-utf8.o' \
       "luahbtex_LDFLAGS=$checkpoint_flags" \
       luahbtex.exe
   } >build.log 2>&1
@@ -208,7 +212,7 @@ if ($Stage -eq 'Build') {
         $dependency = Join-Path $MingwRoot "bin/$name"
         if ((Test-Path -LiteralPath $dependency) -and -not $copied.ContainsKey($name)) {
           Copy-Item -LiteralPath $dependency -Destination (Join-Path $bin $name) -Force
-          $copied[$name] = $true
+          $copied[$name] = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bin $name)).Hash
           $pending.Enqueue($dependency)
         }
       }
@@ -233,12 +237,15 @@ if ($Stage -eq 'Build') {
     checkpoint_header_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $checkpointSource 'stemtex_checkpoint.h')).Hash
     checkpoint_wrappers_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $checkpointSource 'wrapped-symbols.txt')).Hash
     harfbuzz_checkpoint_patch_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $harfbuzzPatch).Hash
+    build_script_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $PSCommandPath).Hash
+    utf8_manifest_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $utf8Manifest).Hash
     binary_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bin 'luahbtex.exe')).Hash
     checkpoint_ranges_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bin 'luahbtex.exe.stemtex-checkpoint')).Hash
     mingw_root = $MingwRoot
     compiler_version = @(& (Join-Path $MingwRoot 'bin/gcc.exe') --version)
     make_shell = $MakeShell
-    copied_runtime_dlls = @($copied.Keys)
+    copied_runtime_dlls = @($copied.Keys | Sort-Object)
+    runtime_dll_sha256 = $copied
   }
   [IO.File]::WriteAllText((Join-Path $bin 'build-manifest.json'), ($manifest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
   Write-Host "Runnable engine: $(Join-Path $bin 'luahbtex.exe')"

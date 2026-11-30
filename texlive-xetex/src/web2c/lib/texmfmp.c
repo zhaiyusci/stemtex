@@ -846,9 +846,6 @@ maininit (int ac, string *av)
   kpse_set_program_name (argv[0], NULL);
   initkanji (); ptenc_ptex_mode(true);
 #endif
-#if (defined(XeTeX) || defined(pdfTeX)) && defined(WIN32)
-  kpse_set_program_name (argv[0], NULL);
-#endif
 #if (IS_upTeX || defined(XeTeX) || defined(pdfTeX)) && defined(WIN32)
 /* 
    -cnf-line=command_line_encoding=value cannot give effect because
@@ -874,8 +871,18 @@ maininit (int ac, string *av)
       }
     }
   }
-  enc = kpse_var_value("command_line_encoding");
-  get_command_line_args_utf8(enc, &argc, &argv);
+#if defined(XeTeX) || defined(pdfTeX)
+  /* An explicit encoding is available before texmf.cnf is located. Decode
+     it before resolving argv[0], which may contain Unicode components. */
+  enc = getenv ("command_line_encoding");
+  get_command_line_args_utf8 (enc, &argc, &argv);
+  kpse_set_program_name (argv[0], NULL);
+  if (argv == av)
+#endif
+  {
+    enc = kpse_var_value ("command_line_encoding");
+    get_command_line_args_utf8 (enc, &argc, &argv);
+  }
 #endif
 
   /* If the user says --help or --version, we need to notice early.  And

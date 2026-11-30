@@ -50,6 +50,11 @@ hosts may opt into hot spares by passing a positive `spare_worker_count`:
 - `primary`: handles normal render requests.
 - `spare-N`: stays hot as an immediate failover target.
 
+The hot converters use process-wide state. Create at most one active renderer
+per host process. A second create returns `STEMTEX_ERROR_WORKER_BUSY` until the
+existing renderer is destroyed. Calls on a single renderer remain serialized.
+Hosts that need independent renderers can run them in separate processes.
+
 On create, it:
 
 1. Reads the configured StemTeX runtime.
@@ -223,7 +228,9 @@ Fields:
 - `request_timeout_ms`: startup, warmup, and active-render request timeout.
   `0` uses `90000`. This is not an idle timeout; a ready worker can wait
   indefinitely for the next render request.
-- `xdvipdfmx_timeout_ms`: PDF conversion timeout. `0` uses `90000`.
+- `xdvipdfmx_timeout_ms`: retained for ABI compatibility. The resident PDF
+  and SVG converter calls are synchronous and run to completion. The request
+  timeout and cancellation apply to the TeX worker phase.
 - `default_width_pt`: width used when a render call passes `width_pt <= 0`.
   `0` uses `360`. Fractional point values are accepted.
 - `min_width_pt`, `max_width_pt`: retained in the ABI for host-side policy, but
@@ -233,8 +240,9 @@ Fields:
   is `4`.
 - `auto_restart`: reserved policy flag; zero-initialized configs keep automatic
   recovery enabled.
-- `delete_intermediates`: delete request/XDV intermediates after successful
-  render while keeping PDF and summary.
+- `delete_intermediates`: keep one incremental XDV conversion snapshot per
+  worker and remove per-request scratch files after rendering. Successful PDF
+  and SVG files and their summaries remain available to the caller.
 - `worker_template_utf8`: optional worker template override. Leave this null for
   the built-in live XeTeX worker template.
 
@@ -249,6 +257,12 @@ format or LaTeX-kernel mismatch, StemTeX regenerates the format with its own
 patched engine and the selected tree's format sources, then retries once. The
 result is stored in the per-user cache; the selected tree remains read-only.
 Ordinary profile, package, and font errors do not trigger regeneration.
+
+On Windows, keep the runtime and TeX tree paths representable in the SDK
+host's active code page. The resident kpathsea converters still use that
+code page when reading some environment-derived search paths. A UTF-8 host
+manifest covers Unicode paths on Windows versions supporting
+`activeCodePage`. Profile, working, and output path arguments use UTF-8.
 
 MiKTeX is not accepted as a `texmf_root_utf8` value. It has a different
 multi-root and FNDB model, and StemTeX does not query MiKTeX Core, invoke

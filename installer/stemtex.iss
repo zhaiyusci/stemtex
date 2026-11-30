@@ -10,6 +10,10 @@
   #error AppVersion must be passed with /DAppVersion=...
 #endif
 
+#if !FileExists(SourceDir + "\gui\imageformats\qjpeg.dll")
+  #error Missing Qt JPEG plugin in the package stage
+#endif
+
 [Setup]
 AppId={{7B625C5A-3D8E-48D8-B65A-5357444E8C62}
 AppName=StemTeX
@@ -39,8 +43,8 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 #define BundledTreeDescription "Bundled macros and fonts for the selected engines"
 [Components]
-Name: "runtime"; Description: "Shared converters and SDK"; Types: full lua both compact custom; Flags: fixed
-Name: "xetex"; Description: "XeTeX engine"; Types: full both compact custom; Flags: disablenouninstallwarning
+Name: "runtime"; Description: "Shared converters and Profile Creator SDK"; Types: full lua both compact custom; Flags: fixed
+Name: "xetex"; Description: "XeTeX engine and renderer SDK"; Types: full both compact custom; Flags: disablenouninstallwarning
 Name: "luatex"; Description: "LuaTeX engine (LuaHBTeX)"; Types: lua both; Flags: disablenouninstallwarning
 Name: "gui"; Description: "Renderer GUI and Profile Creator"; Types: full lua both custom
 Name: "texmf"; Description: "{#BundledTreeDescription}"; Types: full lua both custom
@@ -50,8 +54,15 @@ Source: "{#SourceDir}\runtime\bin\windows\dvipdfmxdaemon.dll"; DestDir: "{app}\r
 Source: "{#SourceDir}\runtime\bin\windows\xdvipdfmxdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\dvisvgmdaemon.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\dvisvgmdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\sdk\*"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\sdk\*"; DestDir: "{app}\runtime\sdk"; Components: runtime; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\runtime\bin\sdk\*"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion; Excludes: "stemtex-renderer.dll"
+Source: "{#SourceDir}\runtime\bin\sdk\stemtex-renderer.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: xetex or gui; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\sdk\*"; DestDir: "{app}\runtime\sdk"; Components: runtime; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "stemtex_renderer.h,stemtex-renderer.lib"
+Source: "{#SourceDir}\runtime\sdk\include\stemtex_renderer.h"; DestDir: "{app}\runtime\sdk\include"; Components: xetex; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\sdk\lib\stemtex-renderer.lib"; DestDir: "{app}\runtime\sdk\lib"; Components: xetex; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\windows\msvcp140*.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\windows\vcruntime140*.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\bin\windows\concrt140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\runtime\bin\windows\vccorlib140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\runtime\VERSION"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\StemTeX.ico"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\xetexdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: xetex; Flags: ignoreversion
@@ -104,6 +115,13 @@ Filename: "{app}\runtime\refresh-profile-cache.bat"; Parameters: """{app}\gui\pr
 [InstallDelete]
 ; Inno retains files from deselected components on upgrade. Remove the engine's
 ; packaged files individually and preserve other files in these directories.
+Type: files; Name: "{app}\gui\stemtex-renderer-gui.exe"; Components: not gui; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\gui\stemtex-profile-creator.exe"; Components: not gui; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{autoprograms}\StemTeX Renderer GUI.lnk"; Components: not gui; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{autoprograms}\StemTeX Profile Creator.lnk"; Components: not gui; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\sdk\stemtex-renderer.dll"; Components: not (xetex or gui); Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\sdk\include\stemtex_renderer.h"; Components: not xetex; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\sdk\lib\stemtex-renderer.lib"; Components: not xetex; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\runtime\bin\windows\xetexdaemon.exe"; Components: not xetex; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\runtime\bin\windows\xetexdaemon.dll"; Components: not xetex; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\runtime\bin\windows\stemtex-worker-host.exe"; Components: not xetex; Check: IsUpgradeInThisDirectory

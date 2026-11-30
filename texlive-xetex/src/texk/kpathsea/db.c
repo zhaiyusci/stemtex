@@ -93,7 +93,11 @@ db_build (kpathsea kpse, hash_table_type *table,  const_string db_filename)
   unsigned len = strlen (db_filename) - sizeof (DB_NAME) + 1; /* Keep the /. */
   string top_dir = (string)xmalloc (len + 1);
   string cur_dir = NULL; /* First thing in ls-R might be a filename.  */
+#ifdef WIN32
+  FILE *db_file = kpathsea_fsyscp_fopen (kpse, db_filename, FOPEN_R_MODE);
+#else
   FILE *db_file = fopen (db_filename, FOPEN_R_MODE);
+#endif
 #if defined(MONOCASE_FILENAMES)
   string pp;
 #endif /* MONOCASE_FILENAMES */
@@ -339,7 +343,11 @@ alias_build (kpathsea kpse, hash_table_type *table,
 {
   string line, real, alias;
   unsigned count = 0;
+#ifdef WIN32
+  FILE *alias_file = kpathsea_fsyscp_fopen (kpse, alias_filename, FOPEN_R_MODE);
+#else
   FILE *alias_file = fopen (alias_filename, FOPEN_R_MODE);
+#endif
 
   if (alias_file) {
     while ((line = read_line (alias_file)) != NULL) {

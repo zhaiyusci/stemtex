@@ -247,7 +247,11 @@ read_all_cnf (kpathsea kpse)
       string line;
       string msg;
       unsigned lineno = 0;
+#ifdef WIN32
+      FILE *cnf_file = kpathsea_fsyscp_xfopen (kpse, *cnf, FOPEN_R_MODE);
+#else
       FILE *cnf_file = xfopen (*cnf, FOPEN_R_MODE);
+#endif
       if (kpse->record_input)
         kpse->record_input (*cnf);
 

@@ -34,10 +34,13 @@ kpathsea_dir_p (kpathsea kpse, string fn)
          I wonder if it would be as fast as this one is ?
   */
 #ifdef WIN32
-  int fa;
+  DWORD fa;
+  wchar_t *wide_name;
 
   kpathsea_normalize_path(kpse, fn);
-  fa = GetFileAttributes(fn);
+  wide_name = get_wstring_from_mbstring (kpse->File_system_codepage, fn, NULL);
+  fa = GetFileAttributesW (wide_name);
+  free (wide_name);
 
 #ifdef KPSE_DEBUG
   if (KPATHSEA_DEBUG_P (KPSE_DEBUG_STAT)) {

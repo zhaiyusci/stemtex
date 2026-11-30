@@ -150,6 +150,7 @@ typedef enum StemTeXStartupStage {
 typedef void (*StemTeXStartupProgressCallback)(StemTeXStartupStage stage, const char *message_utf8,
                                                void *user_data);
 
+/* One live native renderer per process. A second creation reports STEMTEX_ERROR_WORKER_BUSY. */
 STEMTEX_API StemTeXRenderer *stemtex_renderer_create(const StemTeXConfig *config, StemTeXErrorCode *error_code,
                                                      char **error_utf8);
 STEMTEX_API StemTeXRenderer *stemtex_renderer_create_with_progress(

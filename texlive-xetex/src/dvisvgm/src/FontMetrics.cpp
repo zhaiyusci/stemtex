@@ -18,6 +18,7 @@
 ** along with this program; if not, see <http://www.gnu.org/licenses/>. **
 *************************************************************************/
 
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include "FileFinder.hpp"
@@ -42,7 +43,9 @@ unique_ptr<FontMetrics> FontMetrics::read (const string &fontname) {
 	const char *path = FileFinder::instance().lookup(fontname + ".ofm", false);
 	if (!path)
 		path = FileFinder::instance().lookup(fontname + ".tfm");
-	ifstream ifs(path, ios::binary);
+	if (!path)
+		return nullptr;
+	ifstream ifs(std::filesystem::u8path(path), ios::binary);
 	if (ifs) {
 		auto id = read_uint16(ifs);
 		if (id == 0) {   // OFM?

@@ -54,6 +54,7 @@ extern void dpx_clear_recoverable_issues (void);
 extern void dpx_record_recoverable_issue (int flag, const char *fmt, ...);
 extern int dpx_recoverable_issue_flags (void);
 extern const char *dpx_recoverable_issue_message (void);
+extern const char *dpx_last_issue_message (void);
 
 extern jmp_buf dpx_exit_env;
 extern int     dpx_exit_active;

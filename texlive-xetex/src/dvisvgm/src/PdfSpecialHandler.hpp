@@ -32,6 +32,7 @@ class PdfSpecialHandler : public SpecialHandler {
 		const char* info () const override {return "PDF hyperlink, font map, and pagesize specials";}
 		const char* name () const override {return handlerName();}
 		static const char* handlerName ()  {return "pdf";}
+		void rejectUnsupportedImages () {_rejectUnsupportedImages = true;}
 		std::vector<const char*> prefixes () const override;
 
 	protected:
@@ -50,6 +51,7 @@ class PdfSpecialHandler : public SpecialHandler {
 
 	private:
 		bool _active=false;
+		bool _rejectUnsupportedImages=false;
 		unsigned _ignoreCount=0;  ///< number of ignored PDF specials
 };
 
