@@ -45,6 +45,7 @@ install(FILES
   DESTINATION runtime/sdk/include
 )
 install(FILES VERSION DESTINATION runtime)
+install(FILES LICENSE DESTINATION runtime RENAME StemTeX-GPL-3.0.txt)
 if(NOT STEMTEX_INSTALL_EXPERIMENTAL_LUATEX)
   set(luahbtex_install_option EXCLUDE_FROM_ALL)
 endif()

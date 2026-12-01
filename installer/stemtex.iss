@@ -70,6 +70,7 @@ Source: "{#SourceDir}\gui\vcruntime140_1.dll"; DestDir: "{app}\gui"; Components:
 Source: "{#SourceDir}\gui\msvcp140_1.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
 Source: "{#SourceDir}\gui\msvcp140_2.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\VERSION"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
+Source: "{#SourceDir}\runtime\StemTeX-GPL-3.0.txt"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\StemTeX.ico"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\xetexdaemon.exe"; DestDir: "{app}\runtime\bin\windows"; Components: xetex; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\bin\windows\xetexdaemon.dll"; DestDir: "{app}\runtime\bin\windows"; Components: xetex; Flags: ignoreversion

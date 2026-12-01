@@ -210,3 +210,14 @@ The source-of-truth public API is
 [`cpp-daemon/stemtex_renderer.h`](cpp-daemon/stemtex_renderer.h). The
 source-of-truth generated-C runtime switch record is
 [`patches/texlive-generated-daemon-runtime-switches.patch`](patches/texlive-generated-daemon-runtime-switches.patch).
+
+## License
+
+The first-party StemTeX renderer, SDKs, and reference GUI code in
+`cpp-daemon/`, `gui/`, `profile-creator/`, and `profile-creator-qt/`, together
+with their first-party build and installation scripts, are licensed under the
+[GNU General Public License, version 3 or any later version](LICENSE)
+(`GPL-3.0-or-later`). Bundled third-party components and StemTeX's changes to
+them retain their respective terms. These include the engines, converters,
+and bundled TeX packages and fonts.
+[Component licenses](docs/COMPONENT_LICENSES.md)
