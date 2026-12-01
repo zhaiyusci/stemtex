@@ -18,13 +18,12 @@ The checked-in presets currently point at the repository's maintained Qt and
 Ninja locations. Override `CMAKE_PREFIX_PATH` or `CMAKE_MAKE_PROGRAM` during
 configure when using a different local installation.
 
-CMake stages the x64 MSVC runtime DLLs beside the GUI, SDK and worker host.
-Install the matching Visual C++ redistributable component in Visual Studio or
-set `STEMTEX_MSVC_CRT_DIR` to its x64 CRT DLL directory when configuring. The
-installer uses these app-local files. An SDK host should deploy the DLLs from
-`runtime/bin/sdk` beside its executable or load them through its SDK DLL search
-directory. The GUI uses the Windows PDF API to rasterize PDF previews and Qt
-SVG to display SVG output.
+CMake stages the x64 MSVC runtime DLLs beside the GUI, SDK and worker host for
+local development. Install the matching Visual C++ redistributable component in
+Visual Studio or set `STEMTEX_MSVC_CRT_DIR` to its x64 CRT DLL directory when
+configuring. Use the installer build procedure below for distribution. The GUI
+uses the Windows PDF API to rasterize PDF previews and Qt SVG to display SVG
+output.
 
 CMake install also consumes these prebuilt inputs by default:
 
@@ -306,6 +305,12 @@ current StemTeX build script and engine patches. Rebuild LuaHBTeX to refresh an
 older manifest. The script then generates the XeTeX format with that stage's
 own macro tree.
 Use `-StageDir` and `-OutputDir` for a second build of the same version.
+
+The installer build records the matching x64 MSVC runtime version and removes
+the development copies of the runtime DLLs from the release stage. Windows
+users and SDK hosts must install the current
+[Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe)
+separately. Setup checks its version before changing an existing installation.
 
 Pass the release's third-party notices and corresponding-source instructions
 with `-ThirdPartyNoticesDir <directory>`. Setup installs that directory as

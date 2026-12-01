@@ -68,6 +68,8 @@ The complete prerequisites, staging validation, and installer procedure are in
 [Building and packaging](docs/BUILDING_AND_PACKAGING.md).
 
 The Windows installer lets you select XeTeX, LuaTeX (LuaHBTeX), or both.
+Install the current [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe)
+before running StemTeX Setup or using the SDK.
 The installer has one option for bundled macros and fonts. It adds the
 default Latin Modern profile data for each selected engine. The XeTeX,
 LuaTeX and dual-engine GUI presets all enable it, so any of them can render

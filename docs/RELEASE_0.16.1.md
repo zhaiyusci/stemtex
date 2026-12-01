@@ -17,9 +17,10 @@
 
 ## Windows installation
 
-- The installer includes the app-local Visual C++ libraries used by the GUI
-  and SDK. Changing components on upgrade removes launchers for deselected
-  applications.
+- The GUI and SDK require the
+  [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe)
+  version 14.51.36247.0 or later. Install it before running StemTeX Setup.
+  Changing components on upgrade removes launchers for deselected applications.
 - The bundled engines support installation and user paths containing Unicode
   on Windows versions that support UTF-8 active code pages.
 - The XeTeX renderer SDK allows one active renderer per host process.

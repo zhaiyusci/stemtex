@@ -40,6 +40,29 @@ if ((Get-Content -Raw -LiteralPath (Join-Path $runtime 'VERSION')).Trim() -ne $v
     throw "Staged VERSION does not match $version"
 }
 
+# Use the toolset's matching runtime to set the installer prerequisite. These
+# app-local developer-stage files must not reach the release package.
+$coreCrtNames = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+$vcRedistVersion = $null
+foreach ($directory in 'gui', 'runtime/bin/sdk', 'runtime/bin/windows') {
+    $crtNames = $coreCrtNames
+    if ($directory -eq 'gui') { $crtNames += 'msvcp140_1.dll', 'msvcp140_2.dll' }
+    foreach ($name in $crtNames) {
+        $file = Get-Item -LiteralPath (Join-Path (Join-Path $StageDir $directory) $name)
+        $info = $file.VersionInfo
+        $fileVersion = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+        if ($fileVersion.Major -ne 14 -or ($vcRedistVersion -and $fileVersion -ne $vcRedistVersion)) {
+            throw "Unexpected Visual C++ runtime version $fileVersion in $($file.FullName)"
+        }
+        $vcRedistVersion = $fileVersion
+        Remove-Item -LiteralPath $file.FullName
+    }
+}
+$bundledCrt = Get-ChildItem -LiteralPath $StageDir -File -Recurse | Where-Object {
+    $_.Name -match '^(?:msvcp140|vcruntime140|concrt140|vccorlib140).*\.dll$|^vc_?redist.*\.exe$'
+} | Select-Object -First 1
+if ($bundledCrt) { throw "The release stage includes a Microsoft Visual C++ runtime file: $($bundledCrt.FullName)" }
+
 # Build from the staged macro tree, even when the optional prebuilt format is older.
 $bin = Join-Path $runtime 'bin/windows'
 $workName = 'installer-format-' + [guid]::NewGuid().ToString('N')
@@ -78,6 +101,8 @@ if ([IO.Path]::GetDirectoryName($work) -ne $BuildDir.TrimEnd('\','/') -or [IO.Pa
 Remove-Item -LiteralPath $work -Recurse -Force
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-& $ISCC "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" "/DAppVersion=$version" (Join-Path $repo 'installer/stemtex.iss')
+Write-Host "Microsoft Visual C++ Redistributable (x64) prerequisite: $vcRedistVersion"
+& $ISCC "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" "/DAppVersion=$version" `
+    "/DRequiredVCRedistVersion=$vcRedistVersion" (Join-Path $repo 'installer/stemtex.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
 Write-Host "Installer: $(Join-Path $OutputDir "StemTeX-$version-Setup.exe")"

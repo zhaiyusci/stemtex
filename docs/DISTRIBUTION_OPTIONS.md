@@ -3,7 +3,8 @@
 StemTeX currently supports one release shape: an embedded Windows runtime with
 the patched daemon engines, native renderer DLL, SDK, optional Qt GUI, and an
 optional trimmed TeX package/font tree. The installed runtime is the default and
-fully controlled environment.
+uses the separately installed
+[Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe).
 
 Build and installer commands live in
 [Building and packaging](BUILDING_AND_PACKAGING.md). This document defines what
@@ -16,7 +17,7 @@ StemTeX/
   gui/
     stemtex-renderer-gui.exe
     stemtex-profile-creator.exe
-    Qt runtime and app-local MSVC runtime files
+    Qt runtime
     profiles/
       <name>/
         preamble.tex
@@ -30,7 +31,6 @@ StemTeX/
       dvipdfmxdaemon.dll
       dvisvgmdaemon.exe
       dvisvgmdaemon.dll
-      app-local MSVC runtime DLLs
       icu-data/
     bin/luatex/
       luahbtex.exe
@@ -42,7 +42,6 @@ StemTeX/
     bin/sdk/
       stemtex-renderer.dll
       stemtex-profile.dll
-      app-local MSVC runtime DLLs
     sdk/include/
       stemtex_renderer.h
       stemtex_profile.h
@@ -72,7 +71,7 @@ engine selector lets you switch to LuaTeX.
 
 | Installer component | Contents |
 | --- | --- |
-| `runtime` | Shared PDF/SVG converters, app-local MSVC runtime and Profile Creator SDK. |
+| `runtime` | Shared PDF/SVG converters and Profile Creator SDK. |
 | `xetex` | XeTeX daemon and worker host, renderer SDK, ICU data, format and cache helpers. |
 | `luatex` | Patched LuaHBTeX, matching checkpoint file and runtime DLLs. |
 | `gui` | Renderer GUI, Profile Creator and the bundled profile. Also includes the renderer DLL used to inspect profiles. |

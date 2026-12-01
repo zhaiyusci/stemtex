@@ -10,6 +10,10 @@
   #error AppVersion must be passed with /DAppVersion=...
 #endif
 
+#ifndef RequiredVCRedistVersion
+  #error RequiredVCRedistVersion must be passed by scripts/build-installer.ps1
+#endif
+
 [Setup]
 AppId={{7B625C5A-3D8E-48D8-B65A-5357444E8C62}
 AppName=StemTeX
@@ -58,17 +62,6 @@ Source: "{#SourceDir}\runtime\bin\sdk\stemtex-renderer.dll"; DestDir: "{app}\run
 Source: "{#SourceDir}\runtime\sdk\*"; DestDir: "{app}\runtime\sdk"; Components: runtime; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "stemtex_renderer.h,stemtex-renderer.lib"
 Source: "{#SourceDir}\runtime\sdk\include\stemtex_renderer.h"; DestDir: "{app}\runtime\sdk\include"; Components: xetex; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\sdk\lib\stemtex-renderer.lib"; DestDir: "{app}\runtime\sdk\lib"; Components: xetex; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\windows\msvcp140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\sdk\msvcp140.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\gui\msvcp140.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\windows\vcruntime140.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\sdk\vcruntime140.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\gui\vcruntime140.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\windows\vcruntime140_1.dll"; DestDir: "{app}\runtime\bin\windows"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\bin\sdk\vcruntime140_1.dll"; DestDir: "{app}\runtime\bin\sdk"; Components: runtime; Flags: ignoreversion
-Source: "{#SourceDir}\gui\vcruntime140_1.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
-Source: "{#SourceDir}\gui\msvcp140_1.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
-Source: "{#SourceDir}\gui\msvcp140_2.dll"; DestDir: "{app}\gui"; Components: gui; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\VERSION"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\StemTeX-GPL-3.0.txt"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\StemTeX.ico"; DestDir: "{app}\runtime"; Components: runtime; Flags: ignoreversion
@@ -140,6 +133,17 @@ Type: files; Name: "{app}\gui\Qt6Pdf.dll"; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\Qt6Network.dll"; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\imageformats\qjpeg.dll"; Check: IsUpgradeInThisDirectory
 Type: dirifempty; Name: "{app}\gui\imageformats"; Check: IsUpgradeInThisDirectory
+Type: files; Name: "{app}\runtime\bin\windows\msvcp140.dll"; Check: IsLegacyVcRuntimeFile('runtime\bin\windows\msvcp140.dll')
+Type: files; Name: "{app}\runtime\bin\sdk\msvcp140.dll"; Check: IsLegacyVcRuntimeFile('runtime\bin\sdk\msvcp140.dll')
+Type: files; Name: "{app}\gui\msvcp140.dll"; Check: IsLegacyVcRuntimeFile('gui\msvcp140.dll')
+Type: files; Name: "{app}\runtime\bin\windows\vcruntime140.dll"; Check: IsLegacyVcRuntimeFile('runtime\bin\windows\vcruntime140.dll')
+Type: files; Name: "{app}\runtime\bin\sdk\vcruntime140.dll"; Check: IsLegacyVcRuntimeFile('runtime\bin\sdk\vcruntime140.dll')
+Type: files; Name: "{app}\gui\vcruntime140.dll"; Check: IsLegacyVcRuntimeFile('gui\vcruntime140.dll')
+Type: files; Name: "{app}\runtime\bin\windows\vcruntime140_1.dll"; Check: IsLegacyVcRuntimeFile('runtime\bin\windows\vcruntime140_1.dll')
+Type: files; Name: "{app}\runtime\bin\sdk\vcruntime140_1.dll"; Check: IsLegacyVcRuntimeFile('runtime\bin\sdk\vcruntime140_1.dll')
+Type: files; Name: "{app}\gui\vcruntime140_1.dll"; Check: IsLegacyVcRuntimeFile('gui\vcruntime140_1.dll')
+Type: files; Name: "{app}\gui\msvcp140_1.dll"; Check: IsLegacyVcRuntimeFile('gui\msvcp140_1.dll')
+Type: files; Name: "{app}\gui\msvcp140_2.dll"; Check: IsLegacyVcRuntimeFile('gui\msvcp140_2.dll')
 Type: files; Name: "{app}\runtime\bin\windows\concrt140.dll"; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\runtime\bin\sdk\concrt140.dll"; Check: IsUpgradeInThisDirectory
 Type: files; Name: "{app}\gui\concrt140.dll"; Check: IsUpgradeInThisDirectory
@@ -255,6 +259,9 @@ end;
 
 const
   SelectEngineMessage = 'Select at least one engine (XeTeX or LuaTeX) to install.';
+  RequiredVCRedist = '{#RequiredVCRedistVersion}';
+  VCRedistRegistryKey = 'Software\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+  VCRedistDownload = 'https://aka.ms/vc14/vc_redist.x64.exe';
 
 var
   TypeChanged, ComponentChecked: TNotifyEvent;
@@ -285,6 +292,12 @@ begin
     end;
     Path := ExtractFileDir(Path);
   until Length(Path) < Length(AppDir);
+end;
+
+function IsLegacyVcRuntimeFile(const RelativeName: String): Boolean;
+begin
+  Result := IsUpgradeInThisDirectory and
+    IsOrdinaryInstallFile(ExpandConstant('{app}\') + RelativeName);
 end;
 
 procedure RemoveMatchingFont(const FileName, ExpectedHash: String);
@@ -377,8 +390,30 @@ begin
   end;
 end;
 
+function HasRequiredVCRedist: Boolean;
+var
+  Installed, Major, Minor, Build, Revision: Cardinal;
+  RequiredVersion, InstalledVersion: Int64;
+begin
+  Result := False;
+  if not (RegQueryDWordValue(HKLM64, VCRedistRegistryKey, 'Installed', Installed) and
+          (Installed = 1) and
+          RegQueryDWordValue(HKLM64, VCRedistRegistryKey, 'Major', Major) and
+          RegQueryDWordValue(HKLM64, VCRedistRegistryKey, 'Minor', Minor) and
+          RegQueryDWordValue(HKLM64, VCRedistRegistryKey, 'Bld', Build) and
+          RegQueryDWordValue(HKLM64, VCRedistRegistryKey, 'Rbld', Revision) and
+          StrToVersion(RequiredVCRedist, RequiredVersion)) then
+    Exit;
+  InstalledVersion := PackVersionComponents(Major, Minor, Build, Revision);
+  Log('Microsoft Visual C++ Redistributable (x64) installed: ' + VersionToStr(InstalledVersion));
+  Result := ComparePackedVersion(InstalledVersion, RequiredVersion) >= 0;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if not WizardIsComponentSelected('xetex or luatex') then
-    Result := SelectEngineMessage;
+    Result := SelectEngineMessage
+  else if not HasRequiredVCRedist then
+    Result := 'Install Microsoft Visual C++ Redistributable (x64) version ' +
+      RequiredVCRedist + ' or later, then run StemTeX Setup again.' + #13#10 + VCRedistDownload;
 end;
